@@ -1,3 +1,11 @@
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wired into the query executor in the next milestone"
+    )
+)]
+mod classifier;
 mod commands;
 mod domain;
 mod error;

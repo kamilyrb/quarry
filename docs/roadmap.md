@@ -2,18 +2,21 @@
 
 Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
-## Durum (2026-10-23)
+## Durum (2026-10-24)
 
 **Bitti:** Tauri 2 + React iskeleti, Material 3 stilleri, i18n (en), mock/Tauri API katmanı, workspace modeli ve
 JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment görünümü, ortam filtresi), danger zone
-çerçeve/rozet/şerit, durum çubuğu. 7 Rust + 8 frontend testi.
+çerçeve/rozet/şerit, durum çubuğu. **SQL sınıflandırıcı** (`src-tauri/src/classifier.rs`, `pg_query`, ADR-0010):
+fail-closed, iç içe DML/kilit/yan etkili fonksiyon tespiti, risk bayrakları, bypass test seti; db-safety-reviewer
+incelemesinden geçti, bulunan açıklar kapatıldı. 22 Rust + 8 frontend testi.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. SQL sınıflandırıcı (Rust, `pg_query`) + kapsamlı bypass testleri. `db-safety-reviewer` ile gözden geçir.
-2. PostgreSQL bağlantısı (`tokio-postgres`), keychain'de şifre, read-only oturum ayarları.
-3. Yeni bağlantı / grup dialog'ları (kaydetme `upsert_*` command'ları ile).
-4. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i.
-5. Write unlock akışı (süreli, sebep, audit log).
+1. PostgreSQL bağlantısı (`tokio-postgres`), keychain'de şifre, read-only oturum ayarları. ADR-0010'daki zorunlu
+   takipler: sınıflandırıcıyı her çalıştırmada çağır, `standard_conforming_strings = on` doğrula,
+   `statement_timeout`, `BEGIN READ ONLY ... ROLLBACK`. Bitince db-safety-reviewer'a 3. katmanı incelet.
+2. Yeni bağlantı / grup dialog'ları (kaydetme `upsert_*` command'ları ile).
+3. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i.
+4. Write unlock akışı (süreli, sebep, audit log).
 
 ## Faz 1: Çekirdek (MVP)
 

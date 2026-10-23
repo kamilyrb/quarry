@@ -13,3 +13,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0007 | [Bağlantı grupları](0007-baglanti-gruplari.md)                                          | Kabul edildi  | 2026-10-23 |
 | 0008 | [Danger zone görsel dilinin yumuşatılması](0008-danger-zone-gorsel-dilinin-yumusatilmasi.md) | Kabul edildi  | 2026-10-23 |
 | 0009 | [Frontend yığını ve uygulama iskeleti](0009-frontend-yigini.md)                         | Kabul edildi  | 2026-10-23 |
+| 0010 | [SQL sınıflandırıcı (`pg_query`, fail-closed)](0010-sql-siniflandirici.md)               | Kabul edildi  | 2026-10-24 |
