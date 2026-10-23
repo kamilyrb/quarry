@@ -24,6 +24,7 @@ pub fn run() {
             commands::upsert_connection,
             commands::confirm_connection_change,
             commands::set_password,
+            commands::test_connection,
             commands::connect,
             commands::disconnect,
             commands::execute_query,

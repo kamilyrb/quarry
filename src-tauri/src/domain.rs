@@ -51,6 +51,14 @@ impl Connection {
         self.env.read_only_by_default() || self.read_only
     }
 
+    /// Same server, role and database: the stored password belongs to `other` too.
+    pub fn same_target(&self, other: &Connection) -> bool {
+        self.host == other.host
+            && self.port == other.port
+            && self.user == other.user
+            && self.database == other.database
+    }
+
     /// True if saving `next` over `self` needs a typed confirmation (ADR-0004, ADR-0011): it would make
     /// writes easier (leaving `prod`, or turning read-only off), or it changes the identity of a protected
     /// connection (name, or where its keychain password is sent).
@@ -58,11 +66,7 @@ impl Connection {
         let lowers = (self.env == Environment::Prod && next.env != Environment::Prod)
             || (self.opens_read_only() && !next.opens_read_only());
         let protected = self.env == Environment::Prod || self.opens_read_only();
-        let identity_changed = self.name != next.name
-            || self.host != next.host
-            || self.port != next.port
-            || self.user != next.user
-            || self.database != next.database;
+        let identity_changed = self.name != next.name || !self.same_target(next);
         lowers || (protected && identity_changed)
     }
 }
@@ -101,6 +105,37 @@ mod tests {
     fn non_prod_is_read_only_only_when_opted_in() {
         assert!(!conn(Environment::Dev, false).opens_read_only());
         assert!(conn(Environment::Staging, true).opens_read_only());
+    }
+
+    #[test]
+    fn same_target_ignores_name_and_env_but_not_server() {
+        let a = conn(Environment::Prod, false);
+        let renamed = Connection {
+            name: "other".into(),
+            env: Environment::Dev,
+            ..a.clone()
+        };
+        assert!(a.same_target(&renamed));
+        for moved in [
+            Connection {
+                host: "evil".into(),
+                ..a.clone()
+            },
+            Connection {
+                port: 1,
+                ..a.clone()
+            },
+            Connection {
+                user: "x".into(),
+                ..a.clone()
+            },
+            Connection {
+                database: "x".into(),
+                ..a.clone()
+            },
+        ] {
+            assert!(!a.same_target(&moved));
+        }
     }
 
     #[test]

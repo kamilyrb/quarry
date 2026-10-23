@@ -27,14 +27,20 @@ describe("mock backend", () => {
     expect(mockClassify(" select 1 ; drop table t")[1]).toMatchObject({ kind: "ddl", risks: ["drop"], start: 12 });
   });
 
+  it("requires unique connection names", async () => {
+    const api = createMockApi();
+    const dev = (await api.getWorkspace()).connections.find((c) => c.id === "dev")!;
+    await expect(api.upsertConnection({ ...dev, id: "new", name: "PROD" }, null)).rejects.toMatchObject({ code: "invalid" });
+  });
+
   it("refuses to lower safety without the typed confirmation", async () => {
     const api = createMockApi();
     const prod = (await api.getWorkspace()).connections.find((c) => c.id === "prod")!;
-    await expect(api.upsertConnection({ ...prod, env: "dev" })).rejects.toMatchObject({ code: "confirmation_required" });
-    await expect(api.confirmConnectionChange({ ...prod, env: "dev" }, "nope")).rejects.toMatchObject({ code: "confirmation_required" });
-    const ws = await api.confirmConnectionChange({ ...prod, env: "dev" }, prod.name);
+    await expect(api.upsertConnection({ ...prod, env: "dev" }, null)).rejects.toMatchObject({ code: "confirmation_required" });
+    await expect(api.confirmConnectionChange({ ...prod, env: "dev" }, "nope", null)).rejects.toMatchObject({ code: "confirmation_required" });
+    const ws = await api.confirmConnectionChange({ ...prod, env: "dev" }, prod.name, null);
     expect(ws.connections.find((c) => c.id === "prod")!.env).toBe("dev");
     const prodEu = ws.connections.find((c) => c.id === "prod-eu")!;
-    await expect(api.upsertConnection({ ...prodEu, host: "elsewhere" })).rejects.toMatchObject({ code: "confirmation_required" });
+    await expect(api.upsertConnection({ ...prodEu, host: "elsewhere" }, null)).rejects.toMatchObject({ code: "confirmation_required" });
   });
 });

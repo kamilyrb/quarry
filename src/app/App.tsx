@@ -4,6 +4,9 @@ import { Explorer } from "../features/explorer/Explorer";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
+import { Snackbar } from "../components/Snackbar";
+import { ConnectionDialog } from "../features/connections/ConnectionDialog";
+import { GroupDialog } from "../features/connections/GroupDialog";
 import { DangerStrip, NavRail, StatusBar, TopBar } from "./Chrome";
 
 export default function App() {
@@ -29,13 +32,22 @@ export default function App() {
         </main>
       </div>
       <StatusBar />
+      <Dialogs />
+      <Snackbar />
     </div>
   );
 }
 
+function Dialogs() {
+  const dialog = useApp((s) => s.dialog);
+  if (dialog?.kind === "group") return <GroupDialog key={dialog.id ?? "new"} id={dialog.id} parent={dialog.parent} />;
+  if (dialog?.kind === "connection") return <ConnectionDialog key={dialog.id ?? "new"} id={dialog.id} group={dialog.group} />;
+  return null;
+}
+
 function ConnectionOverview() {
   const c = useActiveConnection();
-  const { workspace, unlocks } = useApp();
+  const { workspace, unlocks, openDialog } = useApp();
   if (!c) {
     return (
       <div className="empty">
@@ -56,7 +68,8 @@ function ConnectionOverview() {
     <div className="struct">
       <div className="card" style={{ maxWidth: 640 }}>
         <h3><span className="env-dot" style={{ background: envColor(c.env), width: 12, height: 12 }} />{c.name}
-          <span className="sp" /><span className="env-badge">{t(`env.${c.env}` as MessageKey)}</span></h3>
+          <span className="sp" /><span className="env-badge">{t(`env.${c.env}` as MessageKey)}</span>
+          <button className="icon-btn" title={t("common.edit")} aria-label={t("common.edit")} onClick={() => openDialog({ kind: "connection", id: c.id, group: c.group })}><Icon name="tune" /></button></h3>
         <table className="grid"><tbody>
           {rows.map(([k, v]) => <tr key={k}><td style={{ fontFamily: "var(--font)", color: "var(--on-surface-var)" }}>{t(k)}</td><td>{v}</td></tr>)}
         </tbody></table>

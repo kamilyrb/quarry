@@ -8,7 +8,7 @@ import { useApp } from "../../state/store";
 const pad = (depth: number) => ({ paddingLeft: 8 + depth * 14 });
 
 export function Explorer() {
-  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter } = useApp();
+  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog } = useApp();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const visible = (c: Connection) =>
@@ -18,8 +18,10 @@ export function Explorer() {
   return (
     <aside className="drawer">
       <div className="drawer-head">{t("explorer.title")}<span className="sp" />
-        <button className="icon-btn" title={t("explorer.newGroup")}><Icon name="create_new_folder" /></button>
-        <button className="icon-btn" title={t("explorer.newConnection")}><Icon name="add_link" /></button>
+        <button className="icon-btn" title={t("explorer.newGroup")} aria-label={t("explorer.newGroup")}
+          onClick={() => openDialog({ kind: "group", id: null, parent: null })}><Icon name="create_new_folder" /></button>
+        <button className="icon-btn" title={t("explorer.newConnection")} aria-label={t("explorer.newConnection")}
+          onClick={() => openDialog({ kind: "connection", id: null, group: null })}><Icon name="add_link" /></button>
       </div>
       <div className="field"><Icon name="search" small />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("explorer.search")} />
@@ -49,9 +51,11 @@ export function Explorer() {
 }
 
 function GroupNode({ group, depth, visible, forceOpen }: { group: Group; depth: number; visible: (c: Connection) => boolean; forceOpen: boolean }) {
-  const { workspace, expanded, toggleExpanded } = useApp();
+  const { workspace, expanded, toggleExpanded, openDialog, envFilter } = useApp();
   const all = connectionsInGroup(workspace.groups, workspace.connections, group.id);
-  if (!all.some(visible)) return null;
+  // Empty groups stay visible (so a new group can be filled) unless a filter or search is active.
+  const filtering = forceOpen || envFilter !== "all";
+  if (!all.some(visible) && (all.length > 0 || filtering)) return null;
   const key = `g:${group.id}`;
   const open = forceOpen || expanded[key];
   const envs = ENVIRONMENTS.filter((e) => all.some((c) => c.env === e));
@@ -61,7 +65,13 @@ function GroupNode({ group, depth, visible, forceOpen }: { group: Group; depth: 
         <span className="tw ms">{open ? "expand_more" : "chevron_right"}</span>
         <Icon name={open ? "folder_open" : group.icon} fill className="gico" />
         <span className="lbl">{group.name}</span>
-        <span className="meta">{envs.map((e) => <span key={e} className="env-dot" style={{ background: envColor(e) }} />)}<span style={{ marginLeft: 4 }}>{all.length}</span></span>
+        <span className="meta hide-hover">{envs.map((e) => <span key={e} className="env-dot" style={{ background: envColor(e) }} />)}<span style={{ marginLeft: 4 }}>{all.length}</span></span>
+        <span className="acts" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" title={t("explorer.group.addConnection")} aria-label={t("explorer.group.addConnection")}
+            onClick={() => openDialog({ kind: "connection", id: null, group: group.id })}><Icon name="add_link" /></button>
+          <button className="icon-btn" title={t("explorer.group.settings")} aria-label={t("explorer.group.settings")}
+            onClick={() => openDialog({ kind: "group", id: group.id, parent: group.parent })}><Icon name="tune" /></button>
+        </span>
       </div>
       {open && (
         <>

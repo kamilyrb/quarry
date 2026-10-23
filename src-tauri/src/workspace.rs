@@ -127,7 +127,27 @@ fn validate(ws: &Workspace) -> AppResult<()> {
             steps += 1;
         }
     }
+    for g in &ws.groups {
+        if g.name.trim().is_empty() {
+            return Err(AppError::Invalid(format!("group '{}' has no name", g.id)));
+        }
+    }
+    // The connection name is what a user types to confirm protected changes, so it must identify
+    // one connection.
+    let mut names = std::collections::HashSet::new();
     for c in &ws.connections {
+        if c.name.trim().is_empty() {
+            return Err(AppError::Invalid(format!(
+                "connection '{}' has no name",
+                c.id
+            )));
+        }
+        if !names.insert(c.name.trim().to_lowercase()) {
+            return Err(AppError::Invalid(format!(
+                "another connection is already named '{}'",
+                c.name
+            )));
+        }
         if !has_group(&c.group) {
             return Err(AppError::Invalid(format!(
                 "connection '{}' has unknown group '{}'",
@@ -273,6 +293,32 @@ mod tests {
                 ..free
             })
             .unwrap();
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn connection_names_are_required_and_unique() {
+        let (store, dir) = temp_store();
+        store.upsert_group(group("g", None)).unwrap();
+        store.upsert_connection(conn("a", "g")).unwrap();
+        let blank = Connection {
+            name: "  ".into(),
+            ..conn("b", "g")
+        };
+        assert!(store.upsert_connection(blank).is_err());
+        let dup = Connection {
+            name: conn("a", "g").name.to_uppercase(),
+            ..conn("b", "g")
+        };
+        assert!(store.upsert_connection(dup).is_err());
+        assert!(
+            store
+                .upsert_group(Group {
+                    name: "".into(),
+                    ..group("h", None)
+                })
+                .is_err()
+        );
         fs::remove_dir_all(dir).ok();
     }
 

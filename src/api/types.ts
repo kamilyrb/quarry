@@ -110,13 +110,16 @@ export interface Api {
   upsertGroup(group: Group): Promise<Workspace>;
   /**
    * Rejects with `confirmation_required` when leaving prod, turning read-only off, or renaming /
-   * re-pointing (host, port, user, database) a prod or read-only connection.
+   * re-pointing (host, port, user, database) a prod or read-only connection. `password` is stored in
+   * the keychain in the same call; when the target changes without one, the old password is removed.
    */
-  upsertConnection(connection: Connection): Promise<Workspace>;
+  upsertConnection(connection: Connection, password: string | null): Promise<Workspace>;
   /** The only way to make those changes; `confirmation` must be the connection's current name. */
-  confirmConnectionChange(connection: Connection, confirmation: string): Promise<Workspace>;
+  confirmConnectionChange(connection: Connection, confirmation: string, password: string | null): Promise<Workspace>;
   /** Stores the password in the OS keychain; `null` removes it. */
   setPassword(connectionId: string, password: string | null): Promise<void>;
+  /** Connects with unsaved settings and disconnects. `null` reuses the stored password if the target is unchanged. */
+  testConnection(connection: Connection, password: string | null): Promise<SessionInfo>;
   connect(connectionId: string): Promise<SessionInfo>;
   disconnect(connectionId: string): Promise<void>;
   executeQuery(connectionId: string, sql: string): Promise<QueryResult>;

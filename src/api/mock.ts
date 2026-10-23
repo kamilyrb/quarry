@@ -1,4 +1,5 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
+import { opensReadOnly, protectedChanges } from "../safety/connection";
 import type { Api, ApiError, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
@@ -53,15 +54,6 @@ export function mockClassify(sql: string): Statement[] {
   return out;
 }
 
-const opensReadOnly = (c: Connection) => c.env === "prod" || c.readOnly;
-/** Same rule as `Connection::needs_confirmation_to_change_to` in src-tauri/src/domain.rs. */
-const needsConfirmation = (from: Connection, to: Connection) => {
-  const lowers = (from.env === "prod" && to.env !== "prod") || (opensReadOnly(from) && !opensReadOnly(to));
-  const isProtected = from.env === "prod" || opensReadOnly(from);
-  const identityChanged = (["name", "host", "port", "user", "database"] as const).some((k) => from[k] !== to[k]);
-  return lowers || (isProtected && identityChanged);
-};
-
 const fail = (error: ApiError): never => {
   throw error;
 };
@@ -70,6 +62,9 @@ export function createMockApi(initial: Workspace = sample): Api {
   let ws: Workspace = structuredClone(initial);
   const sessions = new Map<string, SessionMode>();
   const save = (connection: Connection) => {
+    const taken = ws.connections.some((c) => c.id !== connection.id && c.name.trim().toLowerCase() === connection.name.trim().toLowerCase());
+    if (!connection.name.trim()) fail({ code: "invalid", message: "connection has no name" });
+    if (taken) fail({ code: "invalid", message: `another connection is already named '${connection.name}'` });
     ws = { ...ws, connections: upsert(ws.connections, connection) };
     sessions.delete(connection.id);
     return structuredClone(ws);
@@ -88,19 +83,24 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async upsertConnection(connection: Connection) {
       const existing = ws.connections.find((c) => c.id === connection.id);
-      if (existing && needsConfirmation(existing, connection)) {
+      if (existing && protectedChanges(existing, connection).length > 0) {
         fail({ code: "confirmation_required", message: `changing '${existing.name}' needs a typed confirmation of its name` });
       }
       return save(connection);
     },
     async confirmConnectionChange(connection, confirmation) {
       const existing = ws.connections.find((c) => c.id === connection.id);
-      if (existing && needsConfirmation(existing, connection) && confirmation !== existing.name) {
+      if (existing && protectedChanges(existing, connection).length > 0 && confirmation !== existing.name) {
         fail({ code: "confirmation_required", message: "confirmation does not match the connection name" });
       }
       return save(connection);
     },
     async setPassword() {},
+    async testConnection(connection) {
+      if (!connection.host.trim()) fail({ code: "db", message: "could not resolve host" });
+      const mode: SessionMode = opensReadOnly(connection) ? "read-only" : "read-write";
+      return { connectionId: connection.id, mode, serverVersion: "16.4 (mock)", encrypted: connection.host !== "localhost", warnings: [] };
+    },
     async connect(connectionId) {
       const c = ws.connections.find((x) => x.id === connectionId) ?? fail({ code: "invalid", message: `unknown connection ${connectionId}` });
       // Same rule as the backend: the mode comes from the stored connection.

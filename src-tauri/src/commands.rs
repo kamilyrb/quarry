@@ -19,17 +19,17 @@ pub fn upsert_group(store: State<'_, WorkspaceStore>, group: Group) -> AppResult
     store.upsert_group(group)
 }
 
-/// Saving a connection closes its open session, so a session never keeps an outdated mode.
+/// Saves a connection and, in the same call, its password. Saving closes its open session, so a
+/// session never keeps an outdated mode. Refuses protected changes; see [`confirm_connection_change`].
 #[tauri::command]
 pub async fn upsert_connection(
     store: State<'_, WorkspaceStore>,
+    secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
     connection: Connection,
+    password: Option<String>,
 ) -> AppResult<Workspace> {
-    let id = connection.id.clone();
-    let ws = store.upsert_connection(connection)?;
-    sessions.close(&id).await;
-    Ok(ws)
+    save_connection(&store, &**secrets, &sessions, connection, None, password).await
 }
 
 /// Protected changes (leaving prod, turning read-only off, renaming or re-pointing a protected
@@ -37,13 +37,53 @@ pub async fn upsert_connection(
 #[tauri::command]
 pub async fn confirm_connection_change(
     store: State<'_, WorkspaceStore>,
+    secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
     connection: Connection,
     confirmation: String,
+    password: Option<String>,
+) -> AppResult<Workspace> {
+    save_connection(
+        &store,
+        &**secrets,
+        &sessions,
+        connection,
+        Some(&confirmation),
+        password,
+    )
+    .await
+}
+
+/// When the target (host, port, user, database) changes, the old password must not follow it: it is
+/// replaced by `password`, or removed. If storing the new one fails, the old one is removed anyway.
+async fn save_connection(
+    store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
+    sessions: &Sessions,
+    connection: Connection,
+    confirmation: Option<&str>,
+    password: Option<String>,
 ) -> AppResult<Workspace> {
     let id = connection.id.clone();
-    let ws = store.confirm_connection_change(connection, &confirmation)?;
+    let previous = store.connection(&id).ok();
+    let target_changed = previous.is_some_and(|p| !p.same_target(&connection));
+    let ws = match confirmation {
+        None => store.upsert_connection(connection)?,
+        Some(c) => store.confirm_connection_change(connection, c)?,
+    };
     sessions.close(&id).await;
+    match password {
+        Some(p) => {
+            if let Err(e) = secrets.set(&id, &p) {
+                if target_changed {
+                    secrets.delete(&id)?;
+                }
+                return Err(e);
+            }
+        }
+        None if target_changed => secrets.delete(&id)?,
+        None => {}
+    }
     Ok(ws)
 }
 
@@ -105,4 +145,238 @@ pub async fn cancel_query(sessions: State<'_, Sessions>, connection_id: String) 
 #[tauri::command]
 pub fn classify_sql(sql: String) -> AppResult<Vec<Statement>> {
     classifier::classify(&sql).map_err(|classifier::ClassifyError::Parse(m)| AppError::Parse(m))
+}
+
+/// Connects with unsaved settings and closes again. `password: None` reuses the stored password, but
+/// only when host, port, user and database are unchanged, so it is never sent to a new target.
+#[tauri::command]
+pub async fn test_connection(
+    store: State<'_, WorkspaceStore>,
+    secrets: State<'_, Secrets>,
+    connection: Connection,
+    password: Option<String>,
+) -> AppResult<SessionInfo> {
+    let password = match password {
+        Some(p) => Some(p),
+        None => match store.connection(&connection.id) {
+            Ok(stored) if stored.same_target(&connection) => secrets.get(&connection.id)?,
+            _ => None,
+        },
+    };
+    let session = Session::connect(&connection, password.as_deref()).await?;
+    Ok(session.info(&connection.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::domain::Environment;
+
+    /// Keychain stand-in; `fail_set` simulates a locked keychain.
+    #[derive(Default)]
+    struct MemorySecrets {
+        map: Mutex<HashMap<String, String>>,
+        fail_set: bool,
+    }
+
+    impl SecretStore for MemorySecrets {
+        fn get(&self, id: &str) -> AppResult<Option<String>> {
+            Ok(self.map.lock().unwrap().get(id).cloned())
+        }
+        fn set(&self, id: &str, secret: &str) -> AppResult<()> {
+            if self.fail_set {
+                return Err(AppError::Keychain("locked".into()));
+            }
+            self.map.lock().unwrap().insert(id.into(), secret.into());
+            Ok(())
+        }
+        fn delete(&self, id: &str) -> AppResult<()> {
+            self.map.lock().unwrap().remove(id);
+            Ok(())
+        }
+    }
+
+    fn setup() -> (WorkspaceStore, std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!(
+            "socviewer-cmd-{}-{}",
+            std::process::id(),
+            rand_suffix()
+        ));
+        let store = WorkspaceStore::new(&dir);
+        store
+            .upsert_group(Group {
+                id: "g".into(),
+                name: "G".into(),
+                icon: "folder".into(),
+                parent: None,
+                ssh_host: None,
+            })
+            .unwrap();
+        let prod = Connection {
+            id: "p".into(),
+            name: "payments".into(),
+            group: "g".into(),
+            env: Environment::Prod,
+            host: "a.example".into(),
+            port: 5432,
+            database: "app".into(),
+            user: "u".into(),
+            read_only: false,
+        };
+        (store, dir, prod)
+    }
+
+    fn rand_suffix() -> u64 {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn saving_stores_the_password_in_the_same_call() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw-a".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(secrets.get("p").unwrap().as_deref(), Some("pw-a"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_new_target_never_inherits_the_old_password() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw-a".into()),
+        )
+        .await
+        .unwrap();
+        let moved = Connection {
+            host: "b.example".into(),
+            ..prod.clone()
+        };
+        // Confirmed move without a new password: the old one is removed.
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            moved.clone(),
+            Some("payments"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(secrets.get("p").unwrap(), None);
+        // Renaming alone keeps it.
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            moved.clone(),
+            None,
+            Some("pw-b".into()),
+        )
+        .await
+        .unwrap();
+        let renamed = Connection {
+            name: "payments-b".into(),
+            ..moved
+        };
+        save_connection(&store, &secrets, &sessions, renamed, Some("payments"), None)
+            .await
+            .unwrap();
+        assert_eq!(secrets.get("p").unwrap().as_deref(), Some("pw-b"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn failed_keychain_write_after_a_move_still_drops_the_old_password() {
+        let (store, dir, prod) = setup();
+        let ok = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &ok,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw-a".into()),
+        )
+        .await
+        .unwrap();
+        let locked = MemorySecrets {
+            map: Mutex::new(ok.map.lock().unwrap().clone()),
+            fail_set: true,
+        };
+        let moved = Connection {
+            host: "b.example".into(),
+            ..prod
+        };
+        let err = save_connection(
+            &store,
+            &locked,
+            &sessions,
+            moved,
+            Some("payments"),
+            Some("pw-b".into()),
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::Keychain(_))));
+        assert_eq!(
+            locked.get("p").unwrap(),
+            None,
+            "the old host's password must not stay attached"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn rejected_protected_change_touches_no_secret() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw-a".into()),
+        )
+        .await
+        .unwrap();
+        let moved = Connection {
+            host: "b.example".into(),
+            ..prod
+        };
+        let err = save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            moved,
+            None,
+            Some("pw-b".into()),
+        )
+        .await;
+        assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
+        assert_eq!(secrets.get("p").unwrap().as_deref(), Some("pw-a"));
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

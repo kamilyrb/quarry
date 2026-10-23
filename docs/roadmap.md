@@ -13,16 +13,21 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
   advisory lock kontrolü), yetki uyarıları, uzak hostlarda zorunlu TLS, korumalı bağlantı değişiklikleri için
   onaylı komut. db-safety-reviewer'dan iki tur geçti; kalan bilinen boşluk: yalan volatility etiketli / view içindeki
   kullanıcı fonksiyonları (sadece salt-okuma DB rolü kapatır, ADR-0011).
-  Tauri command'ları ve mock API hazır; **UI henüz bunları kullanmıyor**.
-- Testler: 48 Rust (22'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 13 frontend.
+  Tauri command'ları ve mock API hazır; SQL konsolu henüz yok.
+- **Bağlantı / grup dialog'ları** (`src/features/connections/`, ADR-0012): yeni/düzenle, zorunlu ortam,
+  prod önerisi, gerçek "Test connection" (`test_connection`), korumalı değişiklikte ad yazarak onay, bağlantı +
+  şifre tek çağrıda (hedef değişince eski şifre silinir), benzersiz bağlantı adları. db-safety-reviewer'dan geçti.
+  Bağlantı/grup silme henüz yok.
+- Testler: 54 Rust (22'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+  yoksa atlanır) + 20 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Yeni bağlantı / grup dialog'ları: kaydetme `upsert_*`, şifre `set_password`, prod'dan çıkarken
-   `confirm_connection_change` onay akışı (prod'dan çıkma, read-only kapatma, korumalı bağlantının adı/host'u), host adında prod/prd/live varsa `prod` önerisi, "Test connection".
-2. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i. `classify_sql`
-   ile risk uyarıları, hatalarda byte → UTF-16 ofset çevirisi, `SessionInfo.warnings` gösterimi.
+1. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i. `connect` /
+   `execute_query` / `cancel_query`, `classify_sql` ile risk uyarıları, hatalarda byte → UTF-16 ofset çevirisi,
+   `SessionInfo.warnings` gösterimi.
+2. Şema ağacı (schema/tablo/view/fonksiyon/kolon).
 3. Write unlock akışı (süreli, sebep, audit log).
+4. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
 
 ## Faz 1: Çekirdek (MVP)
 

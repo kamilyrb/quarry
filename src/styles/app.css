@@ -325,3 +325,10 @@ table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mo
 
 /* Pin chrome rows so a hidden danger strip doesn't shift the layout. */
 .app > .topbar { grid-row: 1; } .app > .strip { grid-row: 2; } .app > .body { grid-row: 3; } .app > .status { grid-row: 4; }
+
+/* connection / group dialogs */
+button.switch { padding: 0; }
+.switch:disabled { opacity: .6; cursor: not-allowed; }
+.linkish { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.envpick button { color: var(--on-surface); }
+.tf input:focus-visible, .tf select:focus-visible { border: 2px solid var(--primary); }

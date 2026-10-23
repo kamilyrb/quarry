@@ -4,9 +4,11 @@ import type { Api } from "./types";
 export const tauriApi: Api = {
   getWorkspace: () => invoke("get_workspace"),
   upsertGroup: (group) => invoke("upsert_group", { group }),
-  upsertConnection: (connection) => invoke("upsert_connection", { connection }),
-  confirmConnectionChange: (connection, confirmation) => invoke("confirm_connection_change", { connection, confirmation }),
+  upsertConnection: (connection, password) => invoke("upsert_connection", { connection, password }),
+  confirmConnectionChange: (connection, confirmation, password) =>
+    invoke("confirm_connection_change", { connection, confirmation, password }),
   setPassword: (connectionId, password) => invoke("set_password", { connectionId, password }),
+  testConnection: (connection, password) => invoke("test_connection", { connection, password }),
   connect: (connectionId) => invoke("connect", { connectionId }),
   disconnect: (connectionId) => invoke("disconnect", { connectionId }),
   executeQuery: (connectionId, sql) => invoke("execute_query", { connectionId, sql }),
