@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { createMockApi, mockClassify } from "./mock";
+
+describe("mock backend", () => {
+  it("opens prod read-only and rejects writes like the real backend", async () => {
+    const api = createMockApi();
+    expect((await api.connect("prod")).mode).toBe("read-only");
+    await expect(api.executeQuery("prod", "DELETE FROM users")).rejects.toMatchObject({ code: "read_only_violation", kind: "write" });
+    expect((await api.executeQuery("prod", "SELECT 1")).rows.length).toBeGreaterThan(0);
+  });
+
+  it("opens dev read-write", async () => {
+    const api = createMockApi();
+    expect((await api.connect("dev")).mode).toBe("read-write");
+    expect((await api.executeQuery("dev", "UPDATE t SET a = 1")).rowsAffected).toBe(1);
+  });
+
+  it("requires a session and a single statement", async () => {
+    const api = createMockApi();
+    await expect(api.executeQuery("dev", "SELECT 1")).rejects.toMatchObject({ code: "not_connected" });
+    await api.connect("dev");
+    await expect(api.executeQuery("dev", "SELECT 1; SELECT 2")).rejects.toMatchObject({ code: "multiple_statements" });
+  });
+
+  it("flags risky statements", () => {
+    expect(mockClassify("delete from t")[0].risks).toEqual(["delete-without-where"]);
+    expect(mockClassify(" select 1 ; drop table t")[1]).toMatchObject({ kind: "ddl", risks: ["drop"], start: 12 });
+  });
+
+  it("refuses to lower safety without the typed confirmation", async () => {
+    const api = createMockApi();
+    const prod = (await api.getWorkspace()).connections.find((c) => c.id === "prod")!;
+    await expect(api.upsertConnection({ ...prod, env: "dev" })).rejects.toMatchObject({ code: "confirmation_required" });
+    await expect(api.confirmConnectionChange({ ...prod, env: "dev" }, "nope")).rejects.toMatchObject({ code: "confirmation_required" });
+    const ws = await api.confirmConnectionChange({ ...prod, env: "dev" }, prod.name);
+    expect(ws.connections.find((c) => c.id === "prod")!.env).toBe("dev");
+    const prodEu = ws.connections.find((c) => c.id === "prod-eu")!;
+    await expect(api.upsertConnection({ ...prodEu, host: "elsewhere" })).rejects.toMatchObject({ code: "confirmation_required" });
+  });
+});

@@ -49,14 +49,52 @@ impl WorkspaceStore {
         Ok(ws)
     }
 
+    /// Creates or updates a connection. Refuses changes that need a typed confirmation
+    /// ([`Connection::needs_confirmation_to_change_to`]); use [`Self::confirm_connection_change`].
     pub fn upsert_connection(&self, conn: Connection) -> AppResult<Workspace> {
+        self.write_connection(conn, None)
+    }
+
+    /// Like [`Self::upsert_connection`], but allows protected changes when `confirmation` equals the
+    /// stored connection's current name.
+    pub fn confirm_connection_change(
+        &self,
+        conn: Connection,
+        confirmation: &str,
+    ) -> AppResult<Workspace> {
+        self.write_connection(conn, Some(confirmation))
+    }
+
+    fn write_connection(
+        &self,
+        conn: Connection,
+        confirmation: Option<&str>,
+    ) -> AppResult<Workspace> {
         let mut ws = self.load()?;
         match ws.connections.iter_mut().find(|c| c.id == conn.id) {
-            Some(existing) => *existing = conn,
+            Some(existing) => {
+                if existing.needs_confirmation_to_change_to(&conn)
+                    && confirmation != Some(existing.name.as_str())
+                {
+                    return Err(AppError::ConfirmationRequired(format!(
+                        "changing '{}' needs a typed confirmation of its name",
+                        existing.name
+                    )));
+                }
+                *existing = conn;
+            }
             None => ws.connections.push(conn),
         }
         self.save(&ws)?;
         Ok(ws)
+    }
+
+    pub fn connection(&self, id: &str) -> AppResult<Connection> {
+        self.load()?
+            .connections
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| AppError::Invalid(format!("unknown connection {id}")))
     }
 }
 
@@ -161,6 +199,81 @@ mod tests {
             connections: vec![conn("a", "missing")],
         };
         assert!(validate(&ws).is_err());
+    }
+
+    #[test]
+    fn protected_changes_need_typed_confirmation() {
+        let (store, dir) = temp_store();
+        store.upsert_group(group("g", None)).unwrap();
+        let mut prod = conn("p", "g");
+        prod.env = Environment::Prod;
+        store.upsert_connection(prod.clone()).unwrap();
+
+        let mut dev = prod.clone();
+        dev.env = Environment::Dev;
+        assert!(matches!(
+            store.upsert_connection(dev.clone()),
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        assert!(
+            store
+                .confirm_connection_change(dev.clone(), "wrong")
+                .is_err()
+        );
+        assert_eq!(store.connection("p").unwrap().env, Environment::Prod);
+        store
+            .confirm_connection_change(dev.clone(), &prod.name)
+            .unwrap();
+        assert_eq!(store.connection("p").unwrap().env, Environment::Dev);
+
+        // Opt-in read-only on dev is protected the same way; raising safety never needs confirmation.
+        let mut ro = dev.clone();
+        ro.read_only = true;
+        store.upsert_connection(ro.clone()).unwrap();
+        assert!(store.upsert_connection(dev.clone()).is_err());
+        store.upsert_connection(prod.clone()).unwrap();
+
+        // Renaming or re-pointing a prod connection is protected too (no two-step rename, and the
+        // keychain password is not silently sent to a new host).
+        for change in [
+            Connection {
+                name: "x".into(),
+                ..prod.clone()
+            },
+            Connection {
+                host: "evil.example".into(),
+                ..prod.clone()
+            },
+            Connection {
+                user: "other".into(),
+                ..prod.clone()
+            },
+        ] {
+            assert!(matches!(
+                store.upsert_connection(change.clone()),
+                Err(AppError::ConfirmationRequired(_))
+            ));
+        }
+        let renamed = Connection {
+            name: "x".into(),
+            ..prod.clone()
+        };
+        store
+            .confirm_connection_change(renamed, &prod.name)
+            .unwrap();
+        // Unprotected (dev, read-write) connections change freely.
+        let free = Connection {
+            env: Environment::Dev,
+            ..conn("d", "g")
+        };
+        store.upsert_connection(free.clone()).unwrap();
+        store
+            .upsert_connection(Connection {
+                host: "h2".into(),
+                ..free
+            })
+            .unwrap();
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

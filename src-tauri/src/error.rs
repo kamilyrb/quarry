@@ -1,6 +1,8 @@
 use serde::Serialize;
 
-/// Errors returned to the frontend as `{ code, message }`.
+use crate::classifier::ReadOnlyViolation;
+
+/// Errors returned to the frontend as `{ code, message, ...details }`.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error("io error: {0}")]
@@ -9,6 +11,32 @@ pub enum AppError {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Invalid(String),
+    #[error("keychain error: {0}")]
+    Keychain(String),
+    #[error("not connected")]
+    NotConnected,
+    #[error("{0}")]
+    ReadOnly(#[from] ReadOnlyViolation),
+    #[error("could not parse SQL: {0}")]
+    Parse(String),
+    #[error("run one statement at a time")]
+    MultipleStatements,
+    #[error("nothing to run")]
+    EmptyQuery,
+    /// The session no longer matches what the safety layers assume; nothing was executed.
+    #[error("unsafe session: {0}")]
+    UnsafeSession(String),
+    #[error("function {0} is volatile and not allowed on a read-only connection")]
+    VolatileFunction(String),
+    #[error("{0}")]
+    ConfirmationRequired(String),
+    #[error("{message}")]
+    Db {
+        message: String,
+        sqlstate: Option<String>,
+        /// 1-based character position inside the executed statement, when the server reports one.
+        position: Option<u32>,
+    },
 }
 
 impl AppError {
@@ -17,17 +45,61 @@ impl AppError {
             AppError::Io(_) => "io",
             AppError::Json(_) => "invalid_workspace",
             AppError::Invalid(_) => "invalid",
+            AppError::Keychain(_) => "keychain",
+            AppError::NotConnected => "not_connected",
+            AppError::ReadOnly(_) => "read_only_violation",
+            AppError::Parse(_) => "parse_error",
+            AppError::MultipleStatements => "multiple_statements",
+            AppError::EmptyQuery => "empty_query",
+            AppError::UnsafeSession(_) => "unsafe_session",
+            AppError::VolatileFunction(_) => "volatile_function",
+            AppError::ConfirmationRequired(_) => "confirmation_required",
+            AppError::Db { .. } => "db",
+        }
+    }
+}
+
+impl From<tokio_postgres::Error> for AppError {
+    fn from(e: tokio_postgres::Error) -> Self {
+        match e.as_db_error() {
+            Some(db) => AppError::Db {
+                message: db.message().to_string(),
+                sqlstate: Some(db.code().code().to_string()),
+                position: match db.position() {
+                    Some(tokio_postgres::error::ErrorPosition::Original(p)) => Some(*p),
+                    _ => None,
+                },
+            },
+            None => AppError::Db {
+                message: e.to_string(),
+                sqlstate: None,
+                position: None,
+            },
         }
     }
 }
 
 impl Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("AppError", 2)?;
-        st.serialize_field("code", self.code())?;
-        st.serialize_field("message", &self.to_string())?;
-        st.end()
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(None)?;
+        map.serialize_entry("code", self.code())?;
+        map.serialize_entry("message", &self.to_string())?;
+        match self {
+            AppError::Db {
+                sqlstate, position, ..
+            } => {
+                map.serialize_entry("sqlstate", sqlstate)?;
+                map.serialize_entry("position", position)?;
+            }
+            AppError::ReadOnly(ReadOnlyViolation::NotRead { kind, start, end }) => {
+                map.serialize_entry("kind", kind)?;
+                map.serialize_entry("start", start)?;
+                map.serialize_entry("end", end)?;
+            }
+            _ => {}
+        }
+        map.end()
     }
 }
 

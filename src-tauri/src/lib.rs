@@ -1,14 +1,9 @@
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired into the query executor in the next milestone"
-    )
-)]
 mod classifier;
 mod commands;
+mod db;
 mod domain;
 mod error;
+mod secrets;
 mod workspace;
 
 use tauri::Manager;
@@ -19,12 +14,21 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
+            app.manage(db::Sessions::default());
+            app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::Keychain));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_workspace,
             commands::upsert_group,
             commands::upsert_connection,
+            commands::confirm_connection_change,
+            commands::set_password,
+            commands::connect,
+            commands::disconnect,
+            commands::execute_query,
+            commands::cancel_query,
+            commands::classify_sql,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

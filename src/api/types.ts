@@ -29,13 +29,97 @@ export interface Workspace {
   connections: Connection[];
 }
 
+// Mirrors src-tauri/src/classifier.rs.
+export type StatementKind = "read" | "write" | "ddl" | "tx-control" | "session";
+export type Risk = "update-without-where" | "delete-without-where" | "drop" | "truncate" | "side-effect-function";
+
+export interface Statement {
+  kind: StatementKind;
+  risks: Risk[];
+  /** Byte offsets into the submitted SQL (UTF-8), not JS string indices. */
+  start: number;
+  end: number;
+}
+
+// Mirrors src-tauri/src/db/mod.rs.
+export type SessionMode = "read-only" | "read-write";
+
+/** Risks the read-only layers cannot fully remove; keep them visible while connected. */
+export type SessionWarning =
+  | "superuser"
+  | "can-signal-backends"
+  | "can-write-all-data"
+  | "dblink-installed"
+  | "postgres-fdw-installed";
+
+export interface SessionInfo {
+  connectionId: string;
+  mode: SessionMode;
+  serverVersion: string;
+  /** TLS is required for every non-loopback host. */
+  encrypted: boolean;
+  warnings: SessionWarning[];
+}
+
+export interface Column {
+  name: string;
+  type: string;
+}
+
+/** int8, numeric and money arrive as strings; unsupported types as "<typename>". */
+export type CellValue = null | boolean | number | string | CellValue[];
+
+export interface QueryResult {
+  statement: Statement;
+  columns: Column[];
+  rows: CellValue[][];
+  truncated: boolean;
+  rowsAffected: number | null;
+  durationMs: number;
+}
+
+export type ApiErrorCode =
+  | "io"
+  | "invalid_workspace"
+  | "invalid"
+  | "keychain"
+  | "not_connected"
+  | "read_only_violation"
+  | "parse_error"
+  | "multiple_statements"
+  | "empty_query"
+  | "unsafe_session"
+  | "volatile_function"
+  | "confirmation_required"
+  | "db";
+
 export interface ApiError {
-  code: string;
+  code: ApiErrorCode;
   message: string;
+  /** db errors */
+  sqlstate?: string | null;
+  position?: number | null;
+  /** read_only_violation */
+  kind?: StatementKind;
+  start?: number;
+  end?: number;
 }
 
 export interface Api {
   getWorkspace(): Promise<Workspace>;
   upsertGroup(group: Group): Promise<Workspace>;
+  /**
+   * Rejects with `confirmation_required` when leaving prod, turning read-only off, or renaming /
+   * re-pointing (host, port, user, database) a prod or read-only connection.
+   */
   upsertConnection(connection: Connection): Promise<Workspace>;
+  /** The only way to make those changes; `confirmation` must be the connection's current name. */
+  confirmConnectionChange(connection: Connection, confirmation: string): Promise<Workspace>;
+  /** Stores the password in the OS keychain; `null` removes it. */
+  setPassword(connectionId: string, password: string | null): Promise<void>;
+  connect(connectionId: string): Promise<SessionInfo>;
+  disconnect(connectionId: string): Promise<void>;
+  executeQuery(connectionId: string, sql: string): Promise<QueryResult>;
+  cancelQuery(connectionId: string): Promise<void>;
+  classifySql(sql: string): Promise<Statement[]>;
 }

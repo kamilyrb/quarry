@@ -349,3 +349,50 @@ fn serializes_for_frontend() {
     );
     assert_eq!(serde_json::to_value(TxControl).unwrap(), "tx-control");
 }
+
+#[test]
+fn collects_called_functions_and_operators() {
+    let s = classify("SELECT public.f(1), g(x) + 1 FROM t WHERE a ||| b AND h(f(2)) > 0")
+        .unwrap()
+        .remove(0);
+    assert_eq!(s.functions, ["a", "b", "f", "g", "h", "x"]);
+    assert_eq!(s.operators, ["+", ">", "|||"]);
+}
+
+#[test]
+fn collects_implicit_operators_attribute_calls_and_casts() {
+    let c = |sql: &str| classify(sql).unwrap().remove(0);
+    let all_cmp = ["<", "<=", "<>", "=", ">", ">="];
+    assert_eq!(c("SELECT 1 BETWEEN 0 AND 2").operators, all_cmp);
+    assert_eq!(c("SELECT 1 >= ANY (SELECT 1)").operators, [">="]);
+    assert_eq!(c("SELECT 1 IN (SELECT 1)").operators, ["="]);
+    assert_eq!(c("SELECT CASE 1 WHEN 2 THEN 3 END").operators, ["="]);
+    assert_eq!(c("SELECT * FROM a JOIN b USING (k)").operators, ["="]);
+    assert_eq!(c("SELECT * FROM a NATURAL JOIN b").operators, ["="]);
+    assert!(
+        c("SELECT t.kill FROM t")
+            .functions
+            .contains(&"kill".to_string())
+    );
+    assert!(
+        c("SELECT (t).kill FROM t")
+            .functions
+            .contains(&"kill".to_string())
+    );
+    assert_eq!(
+        c("SELECT 1::my_dom, CAST(2 AS s.my_ty)").types,
+        ["my_dom", "my_ty"]
+    );
+}
+
+#[test]
+fn pg18_statistics_functions_are_side_effects() {
+    for f in [
+        "pg_restore_relation_stats",
+        "pg_restore_attribute_stats",
+        "pg_clear_relation_stats",
+        "pg_clear_attribute_stats",
+    ] {
+        assert_eq!(kind(&format!("SELECT {f}()")), Write, "{f}");
+    }
+}

@@ -14,3 +14,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0008 | [Danger zone görsel dilinin yumuşatılması](0008-danger-zone-gorsel-dilinin-yumusatilmasi.md) | Kabul edildi  | 2026-10-23 |
 | 0009 | [Frontend yığını ve uygulama iskeleti](0009-frontend-yigini.md)                         | Kabul edildi  | 2026-10-23 |
 | 0010 | [SQL sınıflandırıcı (`pg_query`, fail-closed)](0010-sql-siniflandirici.md)               | Kabul edildi  | 2026-10-24 |
+| 0011 | [PostgreSQL oturumu, çalıştırıcı ve keychain](0011-postgresql-oturum-ve-calistirici.md)    | Kabul edildi  | 2026-10-24 |

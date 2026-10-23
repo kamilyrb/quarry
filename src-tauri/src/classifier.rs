@@ -40,6 +40,15 @@ pub struct Statement {
     /// Byte range of the statement in the original input, without the trailing `;`.
     pub start: usize,
     pub end: usize,
+    /// Unqualified names of every function and operator the statement calls directly, so the
+    /// executor can check their volatility in `pg_catalog` (ADR-0011). Not sent to the frontend.
+    #[serde(skip)]
+    pub functions: Vec<String>,
+    #[serde(skip)]
+    pub operators: Vec<String>,
+    /// Type names the statement casts to (user casts and domain checks can run functions).
+    #[serde(skip)]
+    pub types: Vec<String>,
 }
 
 impl Statement {
@@ -119,11 +128,18 @@ fn classify_raw(sql: &str, raw: &RawStmt) -> Result<Statement, ClassifyError> {
         }
     }
 
+    for list in [&mut found.functions, &mut found.operators, &mut found.types] {
+        list.sort();
+        list.dedup();
+    }
     Ok(Statement {
         kind,
         risks,
         start,
         end,
+        functions: found.functions,
+        operators: found.operators,
+        types: found.types,
     })
 }
 
@@ -214,6 +230,9 @@ struct Nested {
     locking: bool,
     into_clause: bool,
     side_effect_function: bool,
+    functions: Vec<String>,
+    operators: Vec<String>,
+    types: Vec<String>,
 }
 
 /// Walks the serialized parse tree. Using the generic JSON form means every node type is visited,
@@ -226,7 +245,52 @@ fn walk(v: &Value, found: &mut Nested) {
                     "InsertStmt" | "UpdateStmt" | "DeleteStmt" | "MergeStmt" => found.dml = true,
                     "LockingClause" => found.locking = true,
                     "into_clause" if !child.is_null() => found.into_clause = true,
-                    "FuncCall" if is_side_effect_call(child) => found.side_effect_function = true,
+                    "FuncCall" => {
+                        match last_name(&child["funcname"]) {
+                            Some(name) => found.functions.push(name.to_owned()),
+                            None => found.side_effect_function = true,
+                        }
+                        if is_side_effect_call(child) {
+                            found.side_effect_function = true;
+                        }
+                    }
+                    "AExpr" => match last_name(&child["name"]) {
+                        // BETWEEN, SIMILAR TO, ... are keywords here, not operator names; they expand to
+                        // comparison operators during analysis.
+                        Some(name) if name.chars().any(|c| c.is_ascii_alphabetic()) => {
+                            found
+                                .operators
+                                .extend(COMPARISON_OPERATORS.map(String::from));
+                        }
+                        Some(name) => found.operators.push(name.to_owned()),
+                        None => found
+                            .operators
+                            .extend(COMPARISON_OPERATORS.map(String::from)),
+                    },
+                    // `x IN (SELECT ...)`, `x >= ANY (SELECT ...)`: the operator lives on the sublink.
+                    "SubLink" => match last_name(&child["oper_name"]) {
+                        Some(name) => found.operators.push(name.to_owned()),
+                        None => found.operators.push("=".into()),
+                    },
+                    // `CASE x WHEN ...`, `JOIN ... USING`, `NATURAL JOIN` compare with `=` implicitly.
+                    "CaseExpr" if !child["arg"].is_null() => found.operators.push("=".into()),
+                    "JoinExpr"
+                        if child["is_natural"].as_bool() == Some(true)
+                            || child["using_clause"]
+                                .as_array()
+                                .is_some_and(|u| !u.is_empty()) =>
+                    {
+                        found.operators.push("=".into());
+                    }
+                    // `t.f` and `(t).f` may call function `f` on a row (attribute notation). Treat every
+                    // referenced name as a possible function; this over-approximates.
+                    "ColumnRef" => found.functions.extend(string_names(&child["fields"])),
+                    "AIndirection" => found.functions.extend(string_names(&child["indirection"])),
+                    "TypeCast" => {
+                        if let Some(name) = last_name(&child["type_name"]["names"]) {
+                            found.types.push(name.to_owned());
+                        }
+                    }
                     _ => {}
                 }
                 walk(child, found);
@@ -237,13 +301,29 @@ fn walk(v: &Value, found: &mut Nested) {
     }
 }
 
-fn is_side_effect_call(func_call: &Value) -> bool {
-    let name = func_call["funcname"]
+const COMPARISON_OPERATORS: [&str; 6] = ["=", "<>", "<", "<=", ">", ">="];
+
+fn string_names(parts: &Value) -> Vec<String> {
+    parts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["node"]["String"]["sval"].as_str())
+        .map(String::from)
+        .collect()
+}
+
+/// Last element of a qualified name list (`schema.name` → `name`).
+fn last_name(parts: &Value) -> Option<&str> {
+    parts
         .as_array()
         .and_then(|parts| parts.last())
-        .and_then(|last| last["node"]["String"]["sval"].as_str());
+        .and_then(|last| last["node"]["String"]["sval"].as_str())
+}
+
+fn is_side_effect_call(func_call: &Value) -> bool {
     // A function name we cannot read is treated as dangerous.
-    name.is_none_or(is_side_effect_function)
+    last_name(&func_call["funcname"]).is_none_or(is_side_effect_function)
 }
 
 /// Built-in functions that change state even inside a `SELECT`. User-defined functions cannot be
@@ -306,6 +386,9 @@ fn is_side_effect_function(name: &str) -> bool {
         "pg_stat_reset",
         "pg_create_",
         "pg_replication_origin_",
+        // PG18 planner-statistics functions
+        "pg_restore_",
+        "pg_clear_",
         "pg_stat_statements_reset",
         "pg_buffercache_evict",
         "pg_xlog_replay_",

@@ -14,10 +14,6 @@ pub enum Environment {
 
 impl Environment {
     /// Production connections always open read-only; writes need a temporary unlock.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the query executor in the next milestone")
-    )]
     pub fn read_only_by_default(self) -> bool {
         matches!(self, Environment::Prod)
     }
@@ -51,12 +47,23 @@ pub struct Connection {
 }
 
 impl Connection {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the query executor in the next milestone")
-    )]
     pub fn opens_read_only(&self) -> bool {
         self.env.read_only_by_default() || self.read_only
+    }
+
+    /// True if saving `next` over `self` needs a typed confirmation (ADR-0004, ADR-0011): it would make
+    /// writes easier (leaving `prod`, or turning read-only off), or it changes the identity of a protected
+    /// connection (name, or where its keychain password is sent).
+    pub fn needs_confirmation_to_change_to(&self, next: &Connection) -> bool {
+        let lowers = (self.env == Environment::Prod && next.env != Environment::Prod)
+            || (self.opens_read_only() && !next.opens_read_only());
+        let protected = self.env == Environment::Prod || self.opens_read_only();
+        let identity_changed = self.name != next.name
+            || self.host != next.host
+            || self.port != next.port
+            || self.user != next.user
+            || self.database != next.database;
+        lowers || (protected && identity_changed)
     }
 }
 

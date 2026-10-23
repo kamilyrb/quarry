@@ -1,5 +1,5 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
-import type { Api, Connection, Group, Workspace } from "./types";
+import type { Api, ApiError, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -21,8 +21,59 @@ const sample: Workspace = {
   ],
 };
 
+/**
+ * Rough first-keyword guess so the UI can be previewed. NOT a safety layer: the real classifier is
+ * src-tauri/src/classifier.rs (pg_query, fail closed).
+ */
+export function mockClassify(sql: string): Statement[] {
+  const kindOf = (word: string): StatementKind => {
+    if (["select", "values", "table", "show", "explain", "with"].includes(word)) return "read";
+    if (["insert", "update", "delete", "merge", "truncate", "copy", "do", "call"].includes(word)) return "write";
+    if (["begin", "start", "commit", "rollback", "savepoint", "end", "abort"].includes(word)) return "tx-control";
+    if (["set", "reset", "discard"].includes(word)) return "session";
+    return "ddl";
+  };
+  const out: Statement[] = [];
+  let offset = 0;
+  for (const part of sql.split(";")) {
+    const text = part.trim();
+    if (text) {
+      const start = offset + part.indexOf(text);
+      const kind = kindOf(text.split(/\s+/)[0].toLowerCase());
+      const risks: Statement["risks"] = [];
+      if (/^(update|delete)\b/i.test(text) && !/\bwhere\b/i.test(text)) {
+        risks.push(text.toLowerCase().startsWith("update") ? "update-without-where" : "delete-without-where");
+      }
+      if (/^drop\b/i.test(text)) risks.push("drop");
+      if (/^truncate\b/i.test(text)) risks.push("truncate");
+      out.push({ kind, risks, start, end: start + text.length });
+    }
+    offset += part.length + 1;
+  }
+  return out;
+}
+
+const opensReadOnly = (c: Connection) => c.env === "prod" || c.readOnly;
+/** Same rule as `Connection::needs_confirmation_to_change_to` in src-tauri/src/domain.rs. */
+const needsConfirmation = (from: Connection, to: Connection) => {
+  const lowers = (from.env === "prod" && to.env !== "prod") || (opensReadOnly(from) && !opensReadOnly(to));
+  const isProtected = from.env === "prod" || opensReadOnly(from);
+  const identityChanged = (["name", "host", "port", "user", "database"] as const).some((k) => from[k] !== to[k]);
+  return lowers || (isProtected && identityChanged);
+};
+
+const fail = (error: ApiError): never => {
+  throw error;
+};
+
 export function createMockApi(initial: Workspace = sample): Api {
   let ws: Workspace = structuredClone(initial);
+  const sessions = new Map<string, SessionMode>();
+  const save = (connection: Connection) => {
+    ws = { ...ws, connections: upsert(ws.connections, connection) };
+    sessions.delete(connection.id);
+    return structuredClone(ws);
+  };
   const upsert = <T extends { id: string }>(list: T[], item: T) => {
     const i = list.findIndex((x) => x.id === item.id);
     return i < 0 ? [...list, item] : list.map((x, j) => (j === i ? item : x));
@@ -36,8 +87,66 @@ export function createMockApi(initial: Workspace = sample): Api {
       return structuredClone(ws);
     },
     async upsertConnection(connection: Connection) {
-      ws = { ...ws, connections: upsert(ws.connections, connection) };
-      return structuredClone(ws);
+      const existing = ws.connections.find((c) => c.id === connection.id);
+      if (existing && needsConfirmation(existing, connection)) {
+        fail({ code: "confirmation_required", message: `changing '${existing.name}' needs a typed confirmation of its name` });
+      }
+      return save(connection);
+    },
+    async confirmConnectionChange(connection, confirmation) {
+      const existing = ws.connections.find((c) => c.id === connection.id);
+      if (existing && needsConfirmation(existing, connection) && confirmation !== existing.name) {
+        fail({ code: "confirmation_required", message: "confirmation does not match the connection name" });
+      }
+      return save(connection);
+    },
+    async setPassword() {},
+    async connect(connectionId) {
+      const c = ws.connections.find((x) => x.id === connectionId) ?? fail({ code: "invalid", message: `unknown connection ${connectionId}` });
+      // Same rule as the backend: the mode comes from the stored connection.
+      const mode: SessionMode = opensReadOnly(c) ? "read-only" : "read-write";
+      sessions.set(connectionId, mode);
+      return { connectionId, mode, serverVersion: "16.4 (mock)", encrypted: c.host !== "localhost", warnings: [] };
+    },
+    async disconnect(connectionId) {
+      sessions.delete(connectionId);
+    },
+    async executeQuery(connectionId, sql): Promise<QueryResult> {
+      const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+      const stmts = mockClassify(sql);
+      if (stmts.length === 0) fail({ code: "empty_query", message: "nothing to run" });
+      if (stmts.length > 1) fail({ code: "multiple_statements", message: "run one statement at a time" });
+      const statement = stmts[0];
+      if (mode === "read-only" && statement.kind !== "read") {
+        fail({
+          code: "read_only_violation",
+          message: `${statement.kind} statement is not allowed on a read-only connection`,
+          kind: statement.kind,
+          start: statement.start,
+          end: statement.end,
+        });
+      }
+      if (statement.kind !== "read") {
+        return { statement, columns: [], rows: [], truncated: false, rowsAffected: 1, durationMs: 3 };
+      }
+      const rows = Array.from({ length: 25 }, (_, i) => [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, "2026-10-24 10:00:00+00"]);
+      return {
+        statement,
+        columns: [
+          { name: "id", type: "int8" },
+          { name: "email", type: "text" },
+          { name: "active", type: "bool" },
+          { name: "created_at", type: "timestamptz" },
+        ],
+        rows,
+        truncated: false,
+        rowsAffected: rows.length,
+        durationMs: 12,
+      };
+    },
+    async cancelQuery() {},
+    async classifySql(sql) {
+      return mockClassify(sql);
     },
   };
 }

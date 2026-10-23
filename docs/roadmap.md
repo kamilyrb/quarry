@@ -6,17 +6,23 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
 **Bitti:** Tauri 2 + React iskeleti, Material 3 stilleri, i18n (en), mock/Tauri API katmanı, workspace modeli ve
 JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment görünümü, ortam filtresi), danger zone
-çerçeve/rozet/şerit, durum çubuğu. **SQL sınıflandırıcı** (`src-tauri/src/classifier.rs`, `pg_query`, ADR-0010):
-fail-closed, iç içe DML/kilit/yan etkili fonksiyon tespiti, risk bayrakları, bypass test seti; db-safety-reviewer
-incelemesinden geçti, bulunan açıklar kapatıldı. 22 Rust + 8 frontend testi.
+çerçeve/rozet/şerit, durum çubuğu.
+- **SQL sınıflandırıcı** (`src-tauri/src/classifier.rs`, `pg_query`, ADR-0010).
+- **PostgreSQL oturumu ve çalıştırıcı** (`src-tauri/src/db/`, ADR-0011): keychain'de şifre, read-only
+  katmanları (BEGIN READ ONLY + SET LOCAL + ayar doğrulama + volatile fonksiyon kontrolü + portal limiti +
+  advisory lock kontrolü), yetki uyarıları, uzak hostlarda zorunlu TLS, korumalı bağlantı değişiklikleri için
+  onaylı komut. db-safety-reviewer'dan iki tur geçti; kalan bilinen boşluk: yalan volatility etiketli / view içindeki
+  kullanıcı fonksiyonları (sadece salt-okuma DB rolü kapatır, ADR-0011).
+  Tauri command'ları ve mock API hazır; **UI henüz bunları kullanmıyor**.
+- Testler: 48 Rust (22'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+  yoksa atlanır) + 13 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. PostgreSQL bağlantısı (`tokio-postgres`), keychain'de şifre, read-only oturum ayarları. ADR-0010'daki zorunlu
-   takipler: sınıflandırıcıyı her çalıştırmada çağır, `standard_conforming_strings = on` doğrula,
-   `statement_timeout`, `BEGIN READ ONLY ... ROLLBACK`. Bitince db-safety-reviewer'a 3. katmanı incelet.
-2. Yeni bağlantı / grup dialog'ları (kaydetme `upsert_*` command'ları ile).
-3. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i.
-4. Write unlock akışı (süreli, sebep, audit log).
+1. Yeni bağlantı / grup dialog'ları: kaydetme `upsert_*`, şifre `set_password`, prod'dan çıkarken
+   `confirm_connection_change` onay akışı (prod'dan çıkma, read-only kapatma, korumalı bağlantının adı/host'u), host adında prod/prd/live varsa `prod` önerisi, "Test connection".
+2. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i. `classify_sql`
+   ile risk uyarıları, hatalarda byte → UTF-16 ofset çevirisi, `SessionInfo.warnings` gösterimi.
+3. Write unlock akışı (süreli, sebep, audit log).
 
 ## Faz 1: Çekirdek (MVP)
 

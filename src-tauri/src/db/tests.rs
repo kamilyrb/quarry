@@ -1,0 +1,586 @@
+//! Integration tests against a real PostgreSQL. They run only when `SOCVIEWER_TEST_PG` is set, e.g.
+//! `SOCVIEWER_TEST_PG=postgres://postgres:secret@localhost:55432/postgres cargo test db::`.
+//! Use a throwaway server: the read-write tests create temporary tables.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::classifier::Risk;
+use crate::domain::Environment;
+
+fn target() -> Option<(Connection, String)> {
+    let url = std::env::var("SOCVIEWER_TEST_PG").ok()?;
+    let rest = url.strip_prefix("postgres://").expect("postgres:// URL");
+    let (auth, rest) = rest.split_once('@').expect("user:password@");
+    let (user, password) = auth.split_once(':').expect("user:password");
+    let (hostport, database) = rest.split_once('/').expect("/database");
+    let (host, port) = hostport.split_once(':').expect("host:port");
+    let conn = Connection {
+        id: "test".into(),
+        name: "test".into(),
+        group: "g".into(),
+        env: Environment::Dev,
+        host: host.into(),
+        port: port.parse().unwrap(),
+        database: database.into(),
+        user: user.into(),
+        read_only: false,
+    };
+    Some((conn, password.into()))
+}
+
+async fn open(env: Environment, read_only: bool) -> Option<Session> {
+    let Some((mut conn, password)) = target() else {
+        eprintln!("SOCVIEWER_TEST_PG not set, skipping");
+        return None;
+    };
+    conn.env = env;
+    conn.read_only = read_only;
+    Some(
+        Session::connect(&conn, Some(&password))
+            .await
+            .expect("connect"),
+    )
+}
+
+/// Pretends the classifier said "read", to test the database layer on its own.
+fn as_read(sql: &str) -> Statement {
+    Statement {
+        kind: StatementKind::Read,
+        risks: vec![],
+        start: 0,
+        end: sql.len(),
+        functions: vec![],
+        operators: vec![],
+        types: vec![],
+    }
+}
+
+async fn scalar(s: &Session, sql: &str) -> Value {
+    let r = s
+        .execute(sql)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    r.rows[0][0].clone()
+}
+
+fn sqlstate(e: AppError) -> String {
+    match e {
+        AppError::Db {
+            sqlstate: Some(code),
+            ..
+        } => code,
+        other => panic!("expected a database error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn prod_opens_read_only_even_without_flag() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    assert_eq!(s.info("x").mode, Mode::ReadOnly);
+    assert_eq!(
+        scalar(&s, "SHOW default_transaction_read_only").await,
+        json!("on")
+    );
+    assert_eq!(scalar(&s, "SHOW statement_timeout").await, json!("5min"));
+    let info = s.info("x");
+    assert!(!info.server_version.is_empty());
+    assert!(!info.encrypted, "loopback connections are not encrypted");
+    assert_eq!(scalar(&s, "SHOW lock_timeout").await, json!("5s"));
+}
+
+#[tokio::test]
+async fn read_only_rejects_writes_in_classifier() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "CREATE TABLE t (a int)",
+        "SET default_transaction_read_only = off",
+        "SELECT nextval('s')",
+        "COMMIT",
+    ] {
+        assert!(
+            matches!(s.execute(sql).await, Err(AppError::ReadOnly(_))),
+            "{sql}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_only_database_layer_blocks_writes_when_classifier_is_bypassed() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "CREATE TABLE socviewer_bypass (a int)",
+        "CREATE TEMP TABLE socviewer_bypass (a int)",
+        "CREATE SEQUENCE socviewer_bypass_seq",
+    ] {
+        let err = s.run(as_read(sql), sql).await.unwrap_err();
+        assert_eq!(sqlstate(err), "25006", "{sql}"); // read_only_sql_transaction
+    }
+    // The session is still usable afterwards.
+    assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+}
+
+#[tokio::test]
+async fn read_only_session_changes_are_rolled_back() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for (setting, value) in [
+        ("default_transaction_read_only", "off"),
+        ("standard_conforming_strings", "off"),
+        ("statement_timeout", "0"),
+    ] {
+        let sql = format!("SELECT set_config('{setting}', '{value}', false)");
+        s.run(as_read(&sql), &sql).await.unwrap();
+        let shown = scalar(&s, &format!("SHOW {setting}")).await;
+        assert_ne!(shown, json!(value), "{setting} survived the rollback");
+    }
+}
+
+#[tokio::test]
+async fn read_write_forces_standard_conforming_strings() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    assert_eq!(s.info("x").mode, Mode::ReadWrite);
+    s.execute("SET standard_conforming_strings = off")
+        .await
+        .unwrap();
+    // With the setting off, the server would read `\'` as an escaped quote; we force it back on.
+    assert_eq!(scalar(&s, r"SELECT 'a\'").await, json!(r"a\"));
+}
+
+#[tokio::test]
+async fn read_write_runs_writes_and_reports_rows() {
+    let Some(s) = open(Environment::Local, false).await else {
+        return;
+    };
+    s.execute("CREATE TEMP TABLE w (id int primary key, name text)")
+        .await
+        .unwrap();
+    let ins = s
+        .execute("INSERT INTO w VALUES (1, 'a'), (2, 'b')")
+        .await
+        .unwrap();
+    assert_eq!(ins.rows_affected, Some(2));
+    assert_eq!(ins.statement.kind, StatementKind::Write);
+    let del = s.execute("DELETE FROM w").await.unwrap();
+    assert_eq!(del.rows_affected, Some(2));
+    assert_eq!(del.statement.risks, vec![Risk::DeleteWithoutWhere]);
+}
+
+#[tokio::test]
+async fn read_write_can_roll_back_an_aborted_transaction() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    s.execute("BEGIN").await.unwrap();
+    assert_eq!(
+        sqlstate(s.execute("SELECT 1/0").await.unwrap_err()),
+        "22012"
+    );
+    s.execute("ROLLBACK").await.unwrap();
+    assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+}
+
+#[tokio::test]
+async fn opt_in_read_only_on_dev() {
+    let Some(s) = open(Environment::Dev, true).await else {
+        return;
+    };
+    assert_eq!(s.info("x").mode, Mode::ReadOnly);
+    assert!(matches!(
+        s.execute("CREATE TEMP TABLE x (a int)").await,
+        Err(AppError::ReadOnly(_))
+    ));
+}
+
+#[tokio::test]
+async fn one_statement_at_a_time() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    assert!(matches!(
+        s.execute("SELECT 1; SELECT 2").await,
+        Err(AppError::MultipleStatements)
+    ));
+    assert!(matches!(
+        s.execute("  -- nothing\n").await,
+        Err(AppError::EmptyQuery)
+    ));
+    assert!(matches!(
+        s.execute("SELEC 1").await,
+        Err(AppError::Parse(_))
+    ));
+}
+
+#[tokio::test]
+async fn row_limit_truncates() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let r = s
+        .execute("SELECT g FROM generate_series(1, 1500) g")
+        .await
+        .unwrap();
+    assert_eq!(r.rows.len(), ROW_LIMIT);
+    assert!(r.truncated);
+    assert_eq!(r.rows_affected, None);
+    let r = s
+        .execute("SELECT g FROM generate_series(1, 10) g")
+        .await
+        .unwrap();
+    assert!(!r.truncated);
+    assert_eq!(r.rows_affected, Some(10));
+    assert_eq!(r.columns[0].name, "g");
+    assert_eq!(r.columns[0].type_name, "int4");
+}
+
+#[tokio::test]
+async fn server_errors_carry_sqlstate_and_position() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    match s.execute("SELECT no_such_column FROM pg_class").await {
+        Err(AppError::Db {
+            sqlstate, position, ..
+        }) => {
+            assert_eq!(sqlstate.as_deref(), Some("42703"));
+            assert_eq!(position, Some(8));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn cancel_stops_a_running_query() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let s = Arc::new(s);
+    let runner = {
+        let s = s.clone();
+        tokio::spawn(async move { s.execute("SELECT pg_sleep(30)").await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.cancel().await.unwrap();
+    let err = tokio::time::timeout(Duration::from_secs(5), runner)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(sqlstate(err), "57014"); // query_canceled
+    assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+}
+
+#[tokio::test]
+async fn decodes_common_types() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for (expr, expected) in [
+        ("true", json!(true)),
+        ("42::int2", json!(42)),
+        ("9007199254740993::int8", json!("9007199254740993")),
+        ("1.5::float8", json!(1.5)),
+        ("'NaN'::float8", json!("NaN")),
+        ("'-123.4500'::numeric", json!("-123.4500")),
+        ("0.001::numeric", json!("0.001")),
+        (
+            "100000000000000000000.5::numeric",
+            json!("100000000000000000000.5"),
+        ),
+        ("12345.678::numeric(10,1)", json!("12345.7")),
+        ("0::numeric", json!("0")),
+        ("'NaN'::numeric", json!("NaN")),
+        ("'héllo'::text", json!("héllo")),
+        ("'x'::char(3)", json!("x  ")),
+        ("'{\"a\": [1, 2]}'::jsonb", json!("{\"a\": [1, 2]}")),
+        ("'{\"a\":1}'::json", json!("{\"a\":1}")),
+        (
+            "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid",
+            json!("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"),
+        ),
+        ("'\\xdeadbeef'::bytea", json!("\\xdeadbeef")),
+        ("'2026-10-24'::date", json!("2026-10-24")),
+        ("'infinity'::date", json!("infinity")),
+        ("'13:45:01.5'::time", json!("13:45:01.500")),
+        (
+            "'2026-10-24 13:45:01'::timestamp",
+            json!("2026-10-24 13:45:01"),
+        ),
+        (
+            "'2026-10-24 13:45:01+03'::timestamptz",
+            json!("2026-10-24 10:45:01+00"),
+        ),
+        (
+            "'1 year 2 mons 3 days 04:05:06.5'::interval",
+            json!("1 year 2 mons 3 days 04:05:06.5"),
+        ),
+        ("'-1 day'::interval", json!("-1 day")),
+        ("'192.168.1.0/24'::cidr", json!("192.168.1.0/24")),
+        ("ARRAY[1, NULL, 3]", json!([1, null, 3])),
+        ("ARRAY[['a','b'],['c','d']]", json!(["a", "b", "c", "d"])),
+        ("NULL::text", json!(null)),
+        ("'pg_class'::regclass", json!(1259)),
+        ("point(1, 2)", json!("<point>")),
+    ] {
+        assert_eq!(
+            scalar(&s, &format!("SELECT {expr}")).await,
+            expected,
+            "{expr}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_only_reports_dangerous_privileges() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    // The test server's `postgres` role is a superuser.
+    assert!(s.info("x").warnings.contains(&SessionWarning::Superuser));
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    assert!(rw.info("x").warnings.is_empty());
+}
+
+#[tokio::test]
+async fn read_only_rejects_volatile_user_functions_and_operators() {
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "CREATE OR REPLACE FUNCTION socviewer_kill(p int) RETURNS bool LANGUAGE sql VOLATILE \
+         AS $$ SELECT pg_terminate_backend(p) $$",
+        "CREATE OR REPLACE FUNCTION socviewer_double(p int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT p * 2 $$",
+        "CREATE OR REPLACE FUNCTION socviewer_kill_op(a int, b int) RETURNS bool LANGUAGE sql VOLATILE \
+         AS $$ SELECT pg_terminate_backend(a) $$",
+        "DROP OPERATOR IF EXISTS ~~~ (int, int)",
+        "CREATE OPERATOR ~~~ (LEFTARG = int, RIGHTARG = int, FUNCTION = socviewer_kill_op)",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let checks = async {
+        for sql in [
+            "SELECT socviewer_kill(0)",
+            "SELECT public.socviewer_kill(0)",
+            "SELECT 1 FROM pg_class WHERE socviewer_kill(0)",
+            "SELECT 0 ~~~ 0",
+        ] {
+            match ro.execute(sql).await {
+                Err(AppError::VolatileFunction(name)) => assert!(
+                    name.contains("socviewer_kill") || name.contains("~~~"),
+                    "{name}"
+                ),
+                other => panic!("{sql}: {other:?}"),
+            }
+        }
+        // Immutable and stable functions are fine, and so are volatile built-ins not on the denylist.
+        assert_eq!(scalar(&ro, "SELECT socviewer_double(21)").await, json!(42));
+        assert_eq!(scalar(&ro, "SELECT random() < 2").await, json!(true));
+    };
+    checks.await;
+    rw.execute("DROP OPERATOR ~~~ (int, int)").await.unwrap();
+    for f in [
+        "socviewer_kill(int)",
+        "socviewer_double(int)",
+        "socviewer_kill_op(int, int)",
+    ] {
+        rw.execute(&format!("DROP FUNCTION {f}")).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn advisory_locks_do_not_survive() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let sql = "SELECT pg_advisory_lock(4242)";
+    assert!(matches!(
+        s.run(as_read(sql), sql).await,
+        Err(AppError::UnsafeSession(_))
+    ));
+    let count =
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()";
+    assert_eq!(
+        s.run(as_read(count), count).await.unwrap().rows[0][0],
+        json!("0")
+    );
+}
+
+#[tokio::test]
+async fn cancel_races_never_leave_an_aborted_transaction() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let s = Arc::new(s);
+    for _ in 0..100 {
+        let runner = {
+            let s = s.clone();
+            tokio::spawn(async move { s.execute("SELECT 1").await })
+        };
+        let _ = s.cancel().await;
+        let _ = runner.await.unwrap();
+    }
+    // Either the session is healthy, or it was closed on purpose; never stuck in a failed transaction.
+    match s.execute("SELECT 1").await {
+        Ok(r) => assert_eq!(r.rows[0][0], json!(1)),
+        Err(AppError::NotConnected) => {}
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+#[tokio::test]
+async fn read_only_row_limit_stops_the_server_early() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    // 1 ms per row: fetching all 5000 rows would take ~5 s, the portal stops after 1001.
+    let started = Instant::now();
+    let r = s
+        .execute("SELECT pg_sleep(0.001) FROM generate_series(1, 5000)")
+        .await
+        .unwrap();
+    assert!(r.truncated);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn disconnect_cancels_the_running_query() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let sessions = Sessions::default();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    let runner = tokio::spawn(async move { s.execute("SELECT pg_sleep(30)").await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    sessions.close("c").await;
+    let err = tokio::time::timeout(Duration::from_secs(5), runner)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(sqlstate(err), "57014");
+    assert!(matches!(
+        sessions.get("c").await,
+        Err(AppError::NotConnected)
+    ));
+}
+
+#[tokio::test]
+async fn close_stops_queued_statements() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let sessions = Sessions::default();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    let first = {
+        let s = s.clone();
+        tokio::spawn(async move { s.execute("SELECT pg_sleep(2)").await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let queued = {
+        let s = s.clone();
+        tokio::spawn(async move { s.execute("SELECT 1").await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sessions.close("c").await;
+    assert!(first.await.unwrap().is_err());
+    assert!(matches!(queued.await.unwrap(), Err(AppError::NotConnected)));
+    assert!(matches!(
+        s.execute("SELECT 1").await,
+        Err(AppError::NotConnected)
+    ));
+}
+
+#[tokio::test]
+async fn connect_racing_a_save_is_not_installed() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let sessions = Sessions::default();
+    let generation = sessions.generation("c").await;
+    sessions.close("c").await; // what upsert_connection does while the connect is in flight
+    assert!(matches!(
+        sessions.insert("c".into(), generation, s).await,
+        Err(AppError::UnsafeSession(_))
+    ));
+    assert!(matches!(
+        sessions.get("c").await,
+        Err(AppError::NotConnected)
+    ));
+}
+
+#[tokio::test]
+async fn read_only_rejects_hidden_user_code() {
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let setup = [
+        "CREATE SCHEMA socviewer_t",
+        "CREATE FUNCTION socviewer_t.vol() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE TABLE socviewer_t.t (a int)",
+        "CREATE FUNCTION socviewer_t.attr(socviewer_t.t) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE TYPE socviewer_t.ty AS (a int)",
+        "CREATE FUNCTION socviewer_t.to_ty(int) RETURNS socviewer_t.ty LANGUAGE sql VOLATILE AS $$ SELECT ROW($1)::socviewer_t.ty $$",
+        "CREATE CAST (int AS socviewer_t.ty) WITH FUNCTION socviewer_t.to_ty(int)",
+        "CREATE DOMAIN socviewer_t.dom AS int CHECK (VALUE > socviewer_t.vol() - 100)",
+        "CREATE FUNCTION socviewer_t.vol_eq(int, text) RETURNS bool LANGUAGE sql VOLATILE AS $$ SELECT true $$",
+        "CREATE OPERATOR socviewer_t.= (LEFTARG = int, RIGHTARG = text, FUNCTION = socviewer_t.vol_eq)",
+        "CREATE FUNCTION socviewer_t.sfunc(int, int) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE AGGREGATE socviewer_t.agg(int) (SFUNC = socviewer_t.sfunc, STYPE = int)",
+        "CREATE FUNCTION pg_catalog.socviewer_cat() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+    ];
+    for sql in setup {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let checks = async {
+        for sql in [
+            "SELECT t.attr FROM socviewer_t.t t",
+            "SELECT (t).attr FROM socviewer_t.t t",
+            "SELECT 1::socviewer_t.ty",
+            "SELECT CAST(1 AS socviewer_t.ty)",
+            "SELECT 1::socviewer_t.dom",
+            "SELECT socviewer_t.agg(1)",
+            "SELECT socviewer_cat()",
+            "SELECT 1 BETWEEN 'a'::text AND 'b'::text",
+            "SELECT 1 IN (SELECT 'a'::text)",
+            "SELECT CASE 1 WHEN 'a'::text THEN 1 END",
+        ] {
+            assert!(
+                matches!(ro.execute(sql).await, Err(AppError::VolatileFunction(_))),
+                "{sql}"
+            );
+        }
+    };
+    checks.await;
+    rw.execute("DROP CAST (int AS socviewer_t.ty)")
+        .await
+        .unwrap();
+    rw.execute("DROP FUNCTION pg_catalog.socviewer_cat()")
+        .await
+        .unwrap();
+    rw.execute("DROP SCHEMA socviewer_t CASCADE").await.unwrap();
+}
