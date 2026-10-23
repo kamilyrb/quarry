@@ -102,6 +102,8 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
         ? await api.upsertConnection(conn, pw)
         : await api.confirmConnectionChange(conn, confirmation, pw);
       setWorkspace(ws);
+      // The backend closed the session on save; the next run reconnects with the new settings.
+      useApp.getState().setSession(conn.id, null);
       revealGroup(conn.group);
       selectConnection(conn.id);
       closeDialog();

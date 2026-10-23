@@ -18,16 +18,21 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
   prod önerisi, gerçek "Test connection" (`test_connection`), korumalı değişiklikte ad yazarak onay, bağlantı +
   şifre tek çağrıda (hedef değişince eski şifre silinir), benzersiz bağlantı adları. db-safety-reviewer'dan geçti.
   Bağlantı/grup silme henüz yok.
+- **SQL konsolu** (`src/features/console/`, ADR-0013): sekmeler (ortam renkli), CodeMirror 6 editör (PostgreSQL
+  sözdizimi, ⌘↵ imleçteki statement'ı ya da seçimi çalıştırır), TanStack Virtual ile sonuç grid'i, Messages paneli,
+  iptal, sunucu hatası / read-only ihlali konumunun editörde işaretlenmesi, read-only'de okuma dışı statement'ı
+  göndermeden engelleme, riskli statement'ta (WHERE'siz UPDATE/DELETE, DROP, TRUNCATE; staging'de her yazma) onay,
+  yetki uyarıları şeridi. Tarayıcıda mock ile doğrulandı; native uygulamada gerçek PostgreSQL ile UI üzerinden henüz
+  denenmedi.
 - Testler: 54 Rust (22'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 20 frontend.
+  yoksa atlanır) + 28 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Sekmeler + SQL konsolu (editör seçimi: Monaco vs CodeMirror 6, ADR yazılacak) + sonuç grid'i. `connect` /
-   `execute_query` / `cancel_query`, `classify_sql` ile risk uyarıları, hatalarda byte → UTF-16 ofset çevirisi,
-   `SessionInfo.warnings` gösterimi.
-2. Şema ağacı (schema/tablo/view/fonksiyon/kolon).
-3. Write unlock akışı (süreli, sebep, audit log).
-4. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
+1. Native uygulamada uçtan uca deneme (gerçek PostgreSQL + keychain) ve çıkan sorunlar.
+2. Şema ağacı (schema/tablo/view/fonksiyon/sequence/kolon), `pg_catalog` sorguları read-only oturumdan.
+3. Sonuç sayfalama (1000 satır sınırının ötesi), kolon boyutlandırma, hücre kopyalama.
+4. Write unlock akışı (süreli, sebep, audit log).
+5. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
 
 ## Faz 1: Çekirdek (MVP)
 

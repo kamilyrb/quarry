@@ -17,8 +17,8 @@ Her özellik şu soruya cevap vermeli: *"Kullanıcı prod'da olduğunu anlıyor 
 
 - **Tauri 2** (Rust backend) + **React + TypeScript** (Vite) frontend: ADR-0002
 - DB sürücüsü: `sqlx` / `tokio-postgres` (Rust tarafında; frontend asla doğrudan DB'ye bağlanmaz)
-- SQL editörü: Monaco veya CodeMirror 6 (henüz karar verilmedi, ADR açılacak)
-- Sonuç grid'i: virtualized grid (Glide Data Grid / AG Grid, henüz karar verilmedi)
+- SQL editörü: CodeMirror 6 (ADR-0013)
+- Sonuç grid'i: TanStack Virtual + kendi tablomuz (ADR-0013)
 - Şifreler: OS keychain (`keyring` crate). Diskte düz metin şifre **yasak**.
 
 ## Mimari karar kayıtları (ADR): ZORUNLU

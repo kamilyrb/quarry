@@ -332,3 +332,15 @@ button.switch { padding: 0; }
 .linkish { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
 .envpick button { color: var(--on-surface); }
 .tf input:focus-visible, .tf select:focus-visible { border: 2px solid var(--primary); }
+
+/* SQL console (CodeMirror, ADR-0013) */
+.v-console { grid-template-rows: auto minmax(120px, 1fr) 6px minmax(160px, 1.1fr); }
+.v-console > header .toolbar { height: 44px; }
+.cm-code { display: block; overflow: hidden; }
+.cm-host { height: 100%; }
+.session-warn { display: flex; gap: 8px; align-items: flex-start; padding: 6px 12px; font-size: 12px;
+  background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); }
+.pbody > .result { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+.result .grid-wrap { min-height: 0; }
+.banner code { font-family: var(--mono); }
+.tab button.x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }

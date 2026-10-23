@@ -6,6 +6,8 @@ import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../sa
 import { useActiveConnection, useApp } from "../state/store";
 import { Snackbar } from "../components/Snackbar";
 import { ConnectionDialog } from "../features/connections/ConnectionDialog";
+import { Console } from "../features/console/Console";
+import { Tabs } from "../features/console/Tabs";
 import { GroupDialog } from "../features/connections/GroupDialog";
 import { DangerStrip, NavRail, StatusBar, TopBar } from "./Chrome";
 
@@ -27,14 +29,29 @@ export default function App() {
       <div className="body" style={{ gridTemplateColumns: "72px 300px 1fr" }}>
         <NavRail />
         <Explorer />
-        <main className="main" style={{ gridTemplateRows: "1fr" }}>
-          <ConnectionOverview />
-        </main>
+        <Main />
       </div>
       <StatusBar />
       <Dialogs />
       <Snackbar />
     </div>
+  );
+}
+
+function Main() {
+  const { tabs, activeTabId, workspace } = useApp();
+  const tab = tabs.find((x) => x.id === activeTabId);
+  const connection = tab && workspace.connections.find((c) => c.id === tab.connectionId);
+  if (!tab || !connection) {
+    return <main className="main" style={{ gridTemplateRows: "1fr" }}><ConnectionOverview /></main>;
+  }
+  return (
+    <main className="main">
+      <Tabs />
+      <div style={{ display: "grid", minHeight: 0, minWidth: 0 }}>
+        <Console key={tab.id} tab={tab} connection={connection} />
+      </div>
+    </main>
   );
 }
 

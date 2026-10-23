@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type Environment, type Workspace } from "../api";
+import { api, type ApiError, type Environment, type QueryResult, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -10,6 +10,31 @@ export type DialogState =
   | { kind: "group"; id: string | null; parent: string | null }
   | { kind: "connection"; id: string | null; group: string | null }
   | null;
+
+export interface ConsoleTab {
+  id: string;
+  connectionId: string;
+  title: string;
+  sql: string;
+}
+
+export interface LogLine {
+  at: string;
+  level: "ok" | "err" | "info";
+  text: string;
+}
+
+/** Last run of a console tab. `mark` is a UTF-16 range in the editor to highlight. */
+export interface RunState {
+  running: boolean;
+  result: QueryResult | null;
+  error: ApiError | null;
+  blocked: { kind: string } | null;
+  mark: { from: number; to: number } | null;
+  log: LogLine[];
+}
+
+export const emptyRun: RunState = { running: false, result: null, error: null, blocked: null, mark: null, log: [] };
 
 export interface Snack {
   icon: string;
@@ -30,6 +55,11 @@ interface AppState {
   unlocks: Unlocks;
   dialog: DialogState;
   snack: Snack | null;
+  tabs: ConsoleTab[];
+  activeTabId: string | null;
+  /** Open backend sessions, as last reported by the backend. */
+  sessions: Record<string, SessionInfo>;
+  runs: Record<string, RunState>;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -39,6 +69,13 @@ interface AppState {
   clearSnack(): void;
   /** Opens every group above `groupId`, so a new connection is visible. */
   revealGroup(groupId: string): void;
+  /** Focuses the connection's console tab, opening one if it has none. */
+  openConsole(connectionId: string, opts?: { forceNew?: boolean }): void;
+  activateTab(id: string): void;
+  closeTab(id: string): void;
+  setTabSql(id: string, sql: string): void;
+  setSession(connectionId: string, info: SessionInfo | null): void;
+  updateRun(tabId: string, patch: Partial<RunState>, log?: Omit<LogLine, "at">): void;
   selectConnection(id: string): void;
   setRail(rail: Rail): void;
   setTreeMode(mode: TreeMode): void;
@@ -60,6 +97,10 @@ export const useApp = create<AppState>((set, get) => ({
   unlocks: {},
   dialog: null,
   snack: null,
+  tabs: [],
+  activeTabId: null,
+  sessions: {},
+  runs: {},
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -79,7 +120,40 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ expanded });
   },
-  selectConnection: (id) => set({ activeConnectionId: id }),
+  selectConnection: (id) => get().openConsole(id),
+  openConsole: (connectionId, opts) => {
+    const existing = opts?.forceNew ? undefined : get().tabs.find((t) => t.connectionId === connectionId);
+    if (existing) {
+      set({ activeTabId: existing.id, activeConnectionId: connectionId });
+      return;
+    }
+    const n = get().tabs.filter((t) => t.connectionId === connectionId).length;
+    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: "" };
+    set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  activateTab: (id) => {
+    const tab = get().tabs.find((t) => t.id === id);
+    if (tab) set({ activeTabId: id, activeConnectionId: tab.connectionId });
+  },
+  closeTab: (id) => {
+    const { tabs, activeTabId, runs } = get();
+    const i = tabs.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    const rest = tabs.filter((t) => t.id !== id);
+    const { [id]: _, ...otherRuns } = runs;
+    const next = activeTabId === id ? rest[Math.max(0, i - 1)] ?? null : rest.find((t) => t.id === activeTabId) ?? null;
+    set({ tabs: rest, runs: otherRuns, activeTabId: next?.id ?? null, activeConnectionId: next?.connectionId ?? get().activeConnectionId });
+  },
+  setTabSql: (id, sql) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, sql } : t)) }),
+  setSession: (connectionId, info) => {
+    const { [connectionId]: _, ...rest } = get().sessions;
+    set({ sessions: info ? { ...rest, [connectionId]: info } : rest });
+  },
+  updateRun: (tabId, patch, line) => {
+    const prev = get().runs[tabId] ?? emptyRun;
+    const log = line ? [...prev.log, { ...line, at: new Date().toTimeString().slice(0, 8) }].slice(-200) : prev.log;
+    set({ runs: { ...get().runs, [tabId]: { ...prev, ...patch, log } } });
+  },
   setRail: (rail) => set({ rail }),
   setTreeMode: (treeMode) => set({ treeMode }),
   setEnvFilter: (envFilter) => set({ envFilter }),
