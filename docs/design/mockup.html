@@ -1,0 +1,1290 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocViewer Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,500;8..144,600;8..144,700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=swap" rel="stylesheet">
+<style>
+/* ============ Material 3 tokens ============ */
+:root, :root[data-theme="dark"] {
+  --surface: #111318; --surface-low: #191c20; --surface-c: #1d2024; --surface-high: #272a2f; --surface-highest: #32353a;
+  --on-surface: #e1e2e8; --on-surface-var: #c4c6d0; --outline: #8e9099; --outline-var: #44474e;
+  --primary: #a8c8ff; --on-primary: #05305f; --primary-c: #254777; --on-primary-c: #d6e3ff;
+  --secondary-c: #3d4758; --on-secondary-c: #d9e3f8;
+  --tertiary: #e0bbff; --success: #7fd88a; --warn: #ffcf70;
+  --error: #ffb4ab; --error-c: #93000a; --on-error-c: #ffdad6;
+  --scrim: #000000a0; --shadow: 0 6px 24px #0008;
+  --env-local: #9aa0aa; --env-dev: #6fcf7c; --env-staging: #ffb74d; --env-prod: #ff5f5a;
+  --env-prod-c: #4a1416; --env-staging-c: #44300f;
+  --syn-kw: #c7a1ff; --syn-str: #9ad59a; --syn-num: #ffb781; --syn-fn: #7cc4ff; --syn-com: #7b8290;
+}
+:root[data-theme="light"] {
+  --surface: #f9f9ff; --surface-low: #f3f3fa; --surface-c: #ededf4; --surface-high: #e7e8ee; --surface-highest: #e1e2e9;
+  --on-surface: #191c20; --on-surface-var: #44474e; --outline: #74777f; --outline-var: #c4c6d0;
+  --primary: #3d5f90; --on-primary: #ffffff; --primary-c: #d6e3ff; --on-primary-c: #001b3e;
+  --secondary-c: #dae2f9; --on-secondary-c: #131c2b;
+  --tertiary: #7b4e9e; --success: #2e7d32; --warn: #9a6700;
+  --error: #ba1a1a; --error-c: #ffdad6; --on-error-c: #410002;
+  --scrim: #00000066; --shadow: 0 6px 24px #0003;
+  --env-local: #6b7280; --env-dev: #2e7d32; --env-staging: #c26a00; --env-prod: #d32f2f;
+  --env-prod-c: #ffdad6; --env-staging-c: #ffe0b2;
+  --syn-kw: #7b3fbf; --syn-str: #2e7d32; --syn-num: #b4540a; --syn-fn: #1565c0; --syn-com: #8a8f98;
+}
+:root { --env: var(--env-local); --font: "Roboto Flex", -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--surface); color: var(--on-surface); font: 13px/1.45 var(--font); overflow: hidden; }
+button { font: inherit; color: inherit; }
+.ms { font-family: "Material Symbols Rounded"; font-size: 20px; line-height: 1; font-weight: normal; font-style: normal;
+  display: inline-block; vertical-align: middle; font-variation-settings: "FILL" 0, "wght" 400, "opsz" 20; user-select: none; }
+.ms.fill { font-variation-settings: "FILL" 1, "wght" 400, "opsz" 20; }
+.ms.sm { font-size: 16px; }
+
+/* ============ App frame & danger zone ============ */
+.app { height: 100vh; display: grid; grid-template-rows: 52px auto 1fr 26px; border: 3px solid transparent; transition: border-color .2s; }
+/* Danger zone, toned down (ADR-0008): thin env frame + tonal strip, no saturated surfaces. */
+.app { border-width: 2px; }
+.app.env-prod { border-color: color-mix(in srgb, var(--env-prod) 75%, transparent); }
+.app.env-staging { border-color: color-mix(in srgb, var(--env-staging) 60%, transparent); }
+.app.unlocked { border-image: repeating-linear-gradient(45deg, var(--env-prod) 0 10px, #ffc400 10px 20px) 2; }
+
+.topbar { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--surface-low); border-bottom: 1px solid var(--outline-var); min-width: 0; }
+.logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; margin-right: 6px; white-space: nowrap; }
+.logo .mark { width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; }
+.conn-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; border-radius: 8px;
+  border: 1px solid var(--outline-var); background: var(--surface-c); cursor: pointer; white-space: nowrap; min-width: 0; }
+.conn-chip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--env); }
+.conn-chip .grp { color: var(--on-surface-var); }
+.search { flex: 1; max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px;
+  border-radius: 18px; background: var(--surface-high); color: var(--on-surface-var); cursor: pointer; min-width: 120px; }
+.search kbd { margin-left: auto; font: 11px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--outline-var); }
+.env-badge { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 14px; font-weight: 700;
+  font-size: 11px; letter-spacing: .06em; background: var(--env); color: #fff; white-space: nowrap; }
+.countdown { font: 600 12px var(--mono); color: var(--warn); }
+
+/* danger strip under top bar */
+.strip { display: none; align-items: center; gap: 10px; padding: 6px 14px; font-size: 12px; font-weight: 500; }
+.strip { --sc: var(--env-prod); background: color-mix(in srgb, var(--sc) 13%, var(--surface-low)); color: var(--on-surface);
+  border-bottom: 1px solid color-mix(in srgb, var(--sc) 40%, transparent); }
+.strip > .ms, .strip b { color: var(--sc); }
+.app.env-prod .strip { display: flex; }
+.app.unlocked .strip { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--env-prod) 20%, var(--surface-low)) 0 12px, color-mix(in srgb, #ffc400 10%, var(--surface-low)) 12px 24px); }
+.app.env-staging .strip { display: flex; --sc: var(--env-staging); }
+.strip .sp { flex: 1; }
+.strip > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.strip > .ms, .strip button { flex: none; }
+.strip button { background: transparent; border: 1px solid var(--sc); border-radius: 14px; padding: 2px 12px; cursor: pointer; color: var(--sc); font-weight: 600; }
+.strip button:hover { background: color-mix(in srgb, var(--sc) 14%, transparent); }
+
+/* ============ Buttons ============ */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 16px; border: 0; cursor: pointer; white-space: nowrap;
+  font-weight: 500; position: relative; overflow: hidden; background: transparent; }
+.btn::after, .icon-btn::after { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0; transition: opacity .12s; pointer-events: none; }
+.btn:hover::after, .icon-btn:hover::after { opacity: .08; }
+.btn.filled { background: var(--primary); color: var(--on-primary); }
+.btn.tonal { background: var(--secondary-c); color: var(--on-secondary-c); }
+.btn.outlined { border: 1px solid var(--outline); }
+.btn.danger { background: var(--env-prod); color: #fff; }
+.btn:disabled { opacity: .38; cursor: default; } .btn:disabled::after { display: none; }
+.icon-btn { width: 32px; height: 32px; border-radius: 16px; border: 0; background: transparent; cursor: pointer; display: inline-grid; place-items: center; position: relative; overflow: hidden; flex: none; color: var(--on-surface-var); }
+.icon-btn.on { background: var(--secondary-c); color: var(--on-secondary-c); }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--outline-var); font-size: 12px; cursor: pointer; background: transparent; white-space: nowrap; }
+.chip.on { background: var(--secondary-c); color: var(--on-secondary-c); border-color: transparent; }
+.chip .ms { font-size: 16px; }
+.soon { font-size: 9.5px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 8px; background: var(--tertiary); color: #2a0f45; }
+
+/* ============ Body layout ============ */
+.body { display: grid; grid-template-columns: 72px 300px 1fr auto; min-height: 0; }
+.rail { background: var(--surface-low); display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 6px; border-right: 1px solid var(--outline-var); }
+.rail-item { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; font-size: 11px; font-weight: 500; color: var(--on-surface-var); background: none; border: 0; padding: 0; }
+.rail-item .pill { width: 54px; height: 30px; border-radius: 15px; display: grid; place-items: center; position: relative; overflow: hidden; }
+.rail-item:hover .pill { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.rail-item.on { color: var(--on-surface); } .rail-item.on .pill { background: var(--secondary-c); color: var(--on-secondary-c); }
+.rail-item.on .ms { font-variation-settings: "FILL" 1; }
+.rail .grow { flex: 1; }
+
+.drawer { background: var(--surface-low); border-right: 1px solid var(--outline-var); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.drawer-head { display: flex; align-items: center; gap: 4px; padding: 12px 8px 6px 16px; font-weight: 600; font-size: 14px; }
+.drawer-head .sp { flex: 1; }
+.field { display: flex; align-items: center; gap: 6px; margin: 4px 12px 8px; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--outline-var); background: var(--surface); color: var(--on-surface-var); }
+.field input { border: 0; outline: 0; background: transparent; color: var(--on-surface); font: inherit; flex: 1; min-width: 0; }
+.filters { display: flex; gap: 6px; padding: 0 12px 8px; flex-wrap: wrap; align-items: center; }
+.drawer-body { overflow: auto; flex: 1; padding-bottom: 12px; }
+
+/* tree */
+.node { display: flex; align-items: center; gap: 4px; height: 28px; padding-right: 8px; cursor: pointer; white-space: nowrap; border-radius: 0 14px 14px 0; margin-right: 8px; position: relative; }
+.node:hover { background: color-mix(in srgb, var(--on-surface) 6%, transparent); }
+.node.sel { background: var(--secondary-c); color: var(--on-secondary-c); }
+.node.group { height: 32px; font-weight: 600; margin-top: 4px; }
+.node.group .gico { color: var(--primary); font-size: 19px; }
+.node.envhead { height: 30px; margin-top: 6px; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.node .tw { width: 18px; text-align: center; color: var(--on-surface-var); font-size: 18px; flex: none; }
+.node .ico { font-size: 17px; color: var(--on-surface-var); }
+.node .lbl { overflow: hidden; text-overflow: ellipsis; }
+.node .meta { margin-left: auto; color: var(--on-surface-var); font: 11px var(--mono); padding-left: 8px; display: flex; align-items: center; gap: 3px; }
+.node .acts { display: none; margin-left: auto; gap: 2px; }
+.node:hover .acts { display: flex; } .node:hover .meta.hide-hover { display: none; }
+.node .acts .icon-btn { width: 24px; height: 24px; } .node .acts .ms { font-size: 16px; }
+.env-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
+.meta .env-dot { width: 7px; height: 7px; }
+.env-tag { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; border: 1px solid; letter-spacing: .04em; }
+.pk { color: #f2c94c !important; }
+.group-lbl { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--on-surface-var); padding: 12px 16px 4px; }
+
+/* list items (history / saved) */
+.li { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; padding: 10px 16px; cursor: pointer; border-bottom: 1px solid var(--outline-var); position: relative; }
+.li:hover { background: color-mix(in srgb, var(--on-surface) 5%, transparent); }
+.li code { grid-column: 2 / 4; font: 12px var(--mono); color: var(--on-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li .t { font-size: 12px; color: var(--on-surface-var); } .li .r { font-size: 11px; color: var(--on-surface-var); }
+.li .blocked { color: var(--error); font-weight: 600; }
+
+/* planned feature cards */
+.plan-card { margin: 8px 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface-c); border: 1px dashed var(--outline-var); }
+.plan-card b { display: flex; align-items: center; gap: 8px; } .plan-card p { margin: 4px 0 0 28px; color: var(--on-surface-var); font-size: 12px; }
+
+/* settings */
+.set { padding: 10px 16px; border-bottom: 1px solid var(--outline-var); }
+.set .row { display: flex; align-items: center; gap: 10px; } .set .row .sp { flex: 1; }
+.set small { display: block; color: var(--on-surface-var); margin-top: 2px; }
+.switch { width: 40px; height: 24px; border-radius: 12px; background: var(--surface-highest); border: 2px solid var(--outline); position: relative; cursor: pointer; flex: none; }
+.switch::before { content: ""; position: absolute; width: 12px; height: 12px; top: 4px; left: 4px; border-radius: 50%; background: var(--outline); transition: all .15s; }
+.switch.on { background: var(--primary); border-color: var(--primary); }
+.switch.on::before { width: 16px; height: 16px; top: 2px; left: 18px; background: var(--on-primary); }
+.seg { display: inline-flex; border: 1px solid var(--outline); border-radius: 16px; overflow: hidden; flex: none; }
+.seg button { border: 0; background: transparent; padding: 4px 12px; cursor: pointer; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.seg button + button { border-left: 1px solid var(--outline); }
+.seg button.on { background: var(--secondary-c); color: var(--on-secondary-c); }
+.seg .ms { font-size: 15px; }
+select.sel { background: var(--surface); color: var(--on-surface); border: 1px solid var(--outline-var); border-radius: 6px; padding: 4px 6px; font: inherit; }
+
+/* ============ Main area ============ */
+.main { display: grid; grid-template-rows: 40px 1fr; min-width: 0; min-height: 0; background: var(--surface); }
+.tabs { display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; background: var(--surface-low); border-bottom: 1px solid var(--outline-var); overflow-x: auto; }
+.tab { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 12px; border-radius: 10px 10px 0 0; cursor: pointer; white-space: nowrap; position: relative; color: var(--on-surface-var); flex: none; }
+.tab:hover { background: color-mix(in srgb, var(--on-surface) 6%, transparent); }
+.tab.on { background: var(--surface); color: var(--on-surface); }
+.tab::before { content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 3px; border-radius: 0 0 3px 3px; background: var(--c); opacity: .9; }
+.tab .ms { font-size: 17px; }
+.tab .x { width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; opacity: .6; }
+.tab .x:hover { background: color-mix(in srgb, var(--on-surface) 12%, transparent); opacity: 1; }
+.tab .tag { font-size: 9.5px; font-weight: 700; color: var(--c); }
+.tab-add { margin: 0 0 4px 4px; }
+
+.view { display: none; min-height: 0; min-width: 0; }
+.view.on { display: grid; }
+
+/* console view */
+.v-console { grid-template-rows: 44px minmax(120px, 1fr) 6px minmax(160px, 1.1fr); }
+.toolbar { display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--outline-var); overflow-x: auto; }
+.toolbar .sp { flex: 1; } .toolbar .div { width: 1px; height: 20px; background: var(--outline-var); margin: 0 4px; flex: none; }
+.toolbar .lbl { font-size: 12px; color: var(--on-surface-var); white-space: nowrap; }
+.code { display: grid; grid-template-columns: 44px 1fr; min-height: 0; position: relative; }
+.app.env-prod .code { background-image: linear-gradient(color-mix(in srgb, var(--env-prod) 3%, transparent), color-mix(in srgb, var(--env-prod) 3%, transparent)); }
+.gutter { font: 13px/21px var(--mono); color: var(--outline); text-align: right; padding: 12px 8px 12px 0; overflow: hidden; user-select: none; border-right: 1px solid var(--outline-var); }
+.code-area { position: relative; min-height: 0; }
+.code-area pre, .code-area textarea { position: absolute; inset: 0; margin: 0; padding: 12px 14px; font: 13px/21px var(--mono); white-space: pre; overflow: auto; tab-size: 2; border: 0; }
+.code-area pre { color: var(--on-surface); pointer-events: none; }
+.code-area textarea { background: transparent; color: transparent; caret-color: var(--primary); resize: none; outline: 0; }
+.code-area textarea::selection { background: color-mix(in srgb, var(--primary) 35%, transparent); }
+.k { color: var(--syn-kw); font-weight: 500; } .s { color: var(--syn-str); } .n { color: var(--syn-num); } .f { color: var(--syn-fn); } .c { color: var(--syn-com); font-style: italic; }
+.ac { position: absolute; display: none; min-width: 260px; max-height: 220px; overflow: auto; background: var(--surface-high); border-radius: 8px; box-shadow: var(--shadow); z-index: 5; padding: 4px 0; }
+.ac.show { display: block; }
+.ac div { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: 12.5px var(--mono); cursor: pointer; }
+.ac div.on { background: var(--secondary-c); color: var(--on-secondary-c); }
+.ac .ty { margin-left: auto; color: var(--on-surface-var); font-size: 11px; }
+.ac .ms { font-size: 16px; }
+.splitter { background: var(--outline-var); cursor: row-resize; }
+
+/* bottom panel */
+.panel { display: grid; grid-template-rows: 38px 1fr; min-height: 0; }
+.ptabs { display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--outline-var); }
+.ptab { height: 38px; padding: 0 12px; display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--on-surface-var); font-weight: 500; position: relative; background: none; border: 0; }
+.ptab.on { color: var(--primary); } .ptab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--primary); }
+.ptabs .sp { flex: 1; } .ptabs .lbl { font-size: 12px; color: var(--on-surface-var); white-space: nowrap; }
+.pbody { min-height: 0; overflow: auto; position: relative; }
+.pbody > div { display: none; height: 100%; } .pbody > div.on { display: block; }
+
+.grid-wrap { overflow: auto; height: 100%; }
+table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mono); min-width: 100%; }
+.grid th, .grid td { padding: 0 12px; height: 28px; border-bottom: 1px solid var(--outline-var); border-right: 1px solid color-mix(in srgb, var(--outline-var) 60%, transparent); white-space: nowrap; text-align: left; }
+.grid th { position: sticky; top: 0; background: var(--surface-c); font-family: var(--font); font-weight: 600; z-index: 1; height: 40px; cursor: pointer; }
+.grid th .ty { display: block; font: 400 10.5px var(--mono); color: var(--on-surface-var); margin-top: -2px; }
+.grid th .ms { font-size: 14px; color: var(--on-surface-var); }
+.grid td.rn, .grid th.rn { color: var(--outline); text-align: right; width: 44px; position: sticky; left: 0; background: var(--surface-low); }
+.grid tr:hover td { background: color-mix(in srgb, var(--on-surface) 4%, transparent); }
+.grid tr.sel td { background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.grid td.null { color: var(--outline); font-style: italic; }
+.grid td.num { text-align: right; color: var(--syn-num); }
+.grid td.bool { color: var(--syn-kw); }
+.grid td.dirty { background: color-mix(in srgb, var(--warn) 22%, transparent) !important; box-shadow: inset 3px 0 var(--warn); }
+.grid td input { width: 100%; font: inherit; background: var(--surface); color: var(--on-surface); border: 2px solid var(--primary); border-radius: 4px; padding: 2px 4px; outline: 0; }
+.enum { display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 11px; background: var(--secondary-c); color: var(--on-secondary-c); font-family: var(--font); font-weight: 600; }
+.empty { display: grid; place-items: center; height: 100%; color: var(--on-surface-var); text-align: center; padding: 20px; }
+.empty .ms { font-size: 40px; display: block; margin: 0 auto 6px; opacity: .6; }
+
+.msgs { font: 12px/1.8 var(--mono); padding: 10px 14px; }
+.msgs .tm { color: var(--outline); margin-right: 10px; } .msgs .ok { color: var(--success); } .msgs .err { color: var(--error); } .msgs .info { color: var(--on-surface-var); }
+
+.plan { padding: 12px 14px; font-size: 12.5px; }
+.pn { display: grid; grid-template-columns: 1fr 220px 90px; gap: 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--outline-var); }
+.pn .nm { font-family: var(--mono); } .pn .nm b { font-family: var(--font); }
+.pn .bar { height: 8px; border-radius: 4px; background: var(--surface-highest); overflow: hidden; } .pn .bar i { display: block; height: 100%; background: var(--primary); }
+.pn .bar i.hot { background: var(--env-prod); }
+.pn .cost { text-align: right; color: var(--on-surface-var); font: 11px var(--mono); }
+.hint { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--secondary-c); color: var(--on-secondary-c); display: flex; gap: 8px; }
+
+.banner { margin: 10px 12px; padding: 12px 14px; border-radius: 12px; display: flex; gap: 12px; align-items: flex-start; }
+.banner.block { background: var(--error-c); color: var(--on-error-c); }
+.banner.ok { background: color-mix(in srgb, var(--success) 18%, var(--surface)); }
+.banner b.t { display: block; margin-bottom: 2px; } .banner code { font-family: var(--mono); font-weight: 600; }
+.banner .ms { font-size: 22px; }
+
+/* data view */
+.v-data { grid-template-rows: 44px auto 1fr 36px; }
+.v-data .filterbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--outline-var); }
+.v-data .filterbar .field { margin: 0; flex: 1; height: 32px; font: 12px var(--mono); }
+.pending { display: none; align-items: center; gap: 10px; padding: 8px 14px; background: color-mix(in srgb, var(--warn) 20%, var(--surface)); border-top: 1px solid var(--warn); }
+.pending.show { display: flex; } .pending .sp { flex: 1; }
+.pager { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-top: 1px solid var(--outline-var); font-size: 12px; color: var(--on-surface-var); white-space: nowrap; overflow: hidden; }
+.pager .sp { flex: 1; }
+
+/* structure view */
+.v-structure { grid-template-rows: 44px 1fr; }
+.struct { overflow: auto; padding: 16px 20px; display: grid; gap: 18px; align-content: start; }
+.card { background: var(--surface-low); border: 1px solid var(--outline-var); border-radius: 12px; overflow: auto; }
+.card h3 { margin: 0; padding: 12px 16px; font-size: 14px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--outline-var); }
+.card h3 .sp { flex: 1; } .card table.grid th { position: static; height: 34px; }
+.ddl { margin: 0; padding: 14px 16px; font: 12.5px/1.7 var(--mono); white-space: pre; overflow: auto; }
+
+/* ER view */
+.v-er { grid-template-rows: 44px 1fr; }
+.er { overflow: auto; background-color: var(--surface); background-image: radial-gradient(color-mix(in srgb, var(--outline) 35%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
+
+/* inspector */
+.inspector { width: 300px; background: var(--surface-low); border-left: 1px solid var(--outline-var); display: flex; flex-direction: column; min-height: 0; }
+.inspector[hidden] { display: none; }
+.insp-body { overflow: auto; padding: 4px 16px 16px; }
+.kv { padding: 8px 0; border-bottom: 1px solid var(--outline-var); }
+.kv .k2 { font-size: 11px; color: var(--on-surface-var); display: flex; gap: 6px; } .kv .k2 .ty { font-family: var(--mono); margin-left: auto; }
+.kv .v { font: 13px var(--mono); margin-top: 2px; word-break: break-all; }
+.kv .v.null { color: var(--outline); font-style: italic; }
+
+/* status */
+.status { display: flex; align-items: center; gap: 14px; padding: 0 12px; font-size: 11.5px; color: var(--on-surface-var); background: var(--surface-low); border-top: 1px solid var(--outline-var); white-space: nowrap; overflow: hidden; }
+.status .envs { color: #fff; background: var(--env); padding: 1px 8px; border-radius: 4px; font-weight: 700; }
+.status .sp { flex: 1; } .status span { display: inline-flex; align-items: center; gap: 4px; } .status .ms { font-size: 14px; }
+
+/* dialogs / menus / snackbar */
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: none; align-items: center; justify-content: center; z-index: 50; }
+.scrim.show { display: flex; }
+.dialog { width: min(560px, 94vw); max-height: 90vh; overflow: auto; background: var(--surface-high); border-radius: 28px; padding: 24px; box-shadow: var(--shadow); }
+.dialog.danger { outline: 3px solid var(--env-prod); }
+.dialog h2 { margin: 0 0 6px; font-size: 22px; font-weight: 500; display: flex; align-items: center; gap: 10px; }
+.dialog p { color: var(--on-surface-var); margin: 6px 0; }
+.dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dialog pre { background: var(--surface); padding: 10px 12px; border-radius: 8px; font: 12.5px var(--mono); white-space: pre-wrap; margin: 10px 0; }
+.tf { position: relative; margin-top: 14px; }
+.tf label { position: absolute; top: -8px; left: 10px; padding: 0 4px; font-size: 11.5px; background: var(--surface-high); color: var(--on-surface-var); }
+.tf input, .tf select { width: 100%; height: 44px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--outline); background: transparent; color: var(--on-surface); font: 14px var(--font); outline: 0; }
+.tf select option { background: var(--surface-high); }
+.tf input:focus { border: 2px solid var(--primary); }
+.tf .help { font-size: 11.5px; color: var(--on-surface-var); margin: 4px 12px 0; }
+.grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+.envpick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+.envpick button { border: 1px solid var(--outline-var); background: transparent; border-radius: 12px; padding: 10px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; font-weight: 600; font-size: 12px; }
+.envpick button.on { border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.envpick .env-dot { width: 12px; height: 12px; }
+.dtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--outline-var); margin: 14px 0 4px; }
+.dtabs .ptab { height: 36px; }
+.dpane { display: none; } .dpane.on { display: block; }
+.note-box { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; margin-top: 12px; font-size: 12.5px; background: var(--secondary-c); color: var(--on-secondary-c); }
+.note-box.warn { background: var(--env-prod-c); color: var(--on-surface); border: 1px solid var(--env-prod); }
+.icons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.icons button { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--outline-var); background: transparent; cursor: pointer; display: grid; place-items: center; }
+.icons button.on { border: 2px solid var(--primary); background: var(--secondary-c); }
+
+.palette { width: min(620px, 94vw); background: var(--surface-high); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; align-self: flex-start; margin-top: 12vh; }
+.palette input { width: 100%; height: 52px; border: 0; outline: 0; background: transparent; color: var(--on-surface); font: 16px var(--font); padding: 0 18px; border-bottom: 1px solid var(--outline-var); }
+.palette .items { max-height: 380px; overflow: auto; padding: 6px 0; }
+.palette .it { display: flex; align-items: center; gap: 12px; padding: 9px 18px; cursor: pointer; }
+.palette .it.on { background: var(--secondary-c); color: var(--on-secondary-c); }
+.palette .it small { margin-left: auto; color: var(--on-surface-var); font: 11px var(--mono); }
+.palette .grp { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--on-surface-var); padding: 8px 18px 4px; }
+
+.menu { position: fixed; display: none; background: var(--surface-high); border-radius: 8px; box-shadow: var(--shadow); padding: 6px 0; z-index: 60; min-width: 220px; }
+.menu.show { display: block; }
+.menu div { padding: 8px 14px; display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.menu div:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.menu small { margin-left: auto; color: var(--on-surface-var); }
+
+.snack { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%) translateY(20px); opacity: 0; transition: all .2s; background: var(--on-surface); color: var(--surface);
+  padding: 12px 18px; border-radius: 6px; box-shadow: var(--shadow); z-index: 70; display: flex; gap: 10px; align-items: center; pointer-events: none; max-width: 90vw; }
+.snack.show { opacity: 1; transform: translateX(-50%); }
+
+@media (max-width: 1100px) { .inspector { display: none !important; } }
+@media (max-width: 900px) { .body { grid-template-columns: 72px 1fr; } .drawer { display: none; } .search { display: none; } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- Top app bar -->
+  <header class="topbar">
+    <div class="logo"><span class="mark"><span class="ms sm">database</span></span>SocViewer</div>
+    <button class="conn-chip" id="connChip" title="Active connection"><span class="dot"></span><span id="connChipLbl">dev</span><span class="ms sm">expand_more</span></button>
+    <div class="search" id="searchBtn"><span class="ms">search</span>Search tables, queries or commands<kbd>⌘K</kbd></div>
+    <span class="countdown" id="countdown"></span>
+    <span class="env-badge" id="envBadge">DEV</span>
+    <button class="icon-btn" id="themeBtn" title="Theme"><span class="ms">dark_mode</span></button>
+    <button class="icon-btn" id="inspBtn" title="Row details panel"><span class="ms">right_panel_open</span></button>
+  </header>
+
+  <!-- Danger strip -->
+  <div class="strip" id="strip"></div>
+
+  <div class="body">
+    <!-- Navigation rail -->
+    <nav class="rail" id="rail">
+      <button class="rail-item on" data-rail="explorer"><span class="pill"><span class="ms">account_tree</span></span>Explorer</button>
+      <button class="rail-item" data-rail="saved"><span class="pill"><span class="ms">bookmark</span></span>Saved</button>
+      <button class="rail-item" data-rail="history"><span class="pill"><span class="ms">history</span></span>History</button>
+      <button class="rail-item" data-rail="er"><span class="pill"><span class="ms">schema</span></span>Diagram</button>
+      <button class="rail-item" data-rail="dash"><span class="pill"><span class="ms">dashboard</span></span>Dashboards</button>
+      <button class="rail-item" data-rail="perf"><span class="pill"><span class="ms">monitoring</span></span>Insights</button>
+      <span class="grow"></span>
+      <button class="rail-item" data-rail="settings"><span class="pill"><span class="ms">settings</span></span>Settings</button>
+    </nav>
+
+    <!-- Drawer -->
+    <aside class="drawer" id="drawer"></aside>
+
+    <!-- Main -->
+    <main class="main">
+      <div class="tabs" id="tabs"></div>
+      <div style="display:grid;min-height:0;min-width:0">
+
+        <!-- SQL console -->
+        <section class="view v-console" id="v-console">
+          <div class="toolbar">
+            <button class="btn filled" id="runBtn" title="⌘↵"><span class="ms fill sm">play_arrow</span>Run</button>
+            <button class="icon-btn" title="Run selection (⌘⇧↵)"><span class="ms">playlist_play</span></button>
+            <button class="icon-btn" id="explainBtn" title="Explain analyze"><span class="ms">account_tree</span></button>
+            <button class="icon-btn" title="Cancel query" disabled style="opacity:.4"><span class="ms">stop_circle</span></button>
+            <span class="div"></span>
+            <button class="icon-btn" title="Format SQL (⌥⇧F)" id="fmtBtn"><span class="ms">format_align_left</span></button>
+            <button class="icon-btn" title="Save query" id="saveBtn"><span class="ms">bookmark_add</span></button>
+            <span class="div"></span>
+            <span class="lbl">Tx:</span>
+            <div class="seg" id="txSeg"><button class="on">Auto</button><button>Manual</button></div>
+            <span class="lbl" style="margin-left:6px">Limit</span>
+            <select class="sel"><option>100</option><option selected>500</option><option>1000</option><option>No limit</option></select>
+            <span class="sp"></span>
+            <span class="chip" id="modeChip"><span class="ms">edit</span>read-write</span>
+          </div>
+          <div class="code">
+            <div class="gutter" id="gutter"></div>
+            <div class="code-area">
+              <pre id="hl" aria-hidden="true"></pre>
+              <textarea id="sql" spellcheck="false" autocomplete="off"></textarea>
+              <div class="ac" id="ac"></div>
+            </div>
+          </div>
+          <div class="splitter"></div>
+          <div class="panel">
+            <div class="ptabs" id="ptabs">
+              <button class="ptab on" data-p="res"><span class="ms sm">table_rows</span>Results</button>
+              <button class="ptab" data-p="msg"><span class="ms sm">terminal</span>Messages</button>
+              <button class="ptab" data-p="plan"><span class="ms sm">account_tree</span>Explain</button>
+              <span class="sp"></span>
+              <span class="lbl" id="resInfo"></span>
+              <button class="icon-btn" title="Filter"><span class="ms">filter_list</span></button>
+              <button class="icon-btn" title="Export" id="exportBtn"><span class="ms">download</span></button>
+              <button class="icon-btn" title="Show as chart"><span class="ms">bar_chart</span></button>
+            </div>
+            <div class="pbody">
+              <div class="on" data-p="res" id="pRes"></div>
+              <div data-p="msg" id="pMsg"><div class="msgs" id="msgs"></div></div>
+              <div data-p="plan" id="pPlan"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Table data -->
+        <section class="view v-data" id="v-data">
+          <div class="toolbar">
+            <span class="ms" style="color:var(--on-surface-var)">table</span><b id="dataTitle">public.users</b>
+            <span class="lbl" id="dataCount">1,284 rows</span>
+            <span class="div"></span>
+            <button class="btn tonal" id="addRowBtn"><span class="ms sm">add</span>Add row</button>
+            <button class="icon-btn" title="Delete selected row"><span class="ms">delete</span></button>
+            <button class="icon-btn" title="Refresh"><span class="ms">refresh</span></button>
+            <span class="sp"></span>
+            <button class="btn outlined" data-open-struct><span class="ms sm">view_column</span>Structure</button>
+            <button class="icon-btn" title="Export" id="exportBtn2"><span class="ms">download</span></button>
+            <span class="chip" id="modeChip2"><span class="ms">edit</span>read-write</span>
+          </div>
+          <div class="filterbar">
+            <span class="lbl" style="font:600 12px var(--mono);color:var(--syn-kw)">WHERE</span>
+            <div class="field"><input id="whereIn" placeholder="plan = 'pro' AND is_active"></div>
+            <span class="lbl" style="font:600 12px var(--mono);color:var(--syn-kw)">ORDER BY</span>
+            <div class="field" style="flex:.5"><input placeholder="created_at DESC"></div>
+          </div>
+          <div style="display:grid;grid-template-rows:1fr auto;min-height:0">
+            <div class="grid-wrap" id="dataGrid"></div>
+            <div class="pending" id="pending">
+              <span class="ms">edit_note</span><span id="pendingTxt"></span><span class="sp"></span>
+              <button class="btn" id="discardBtn">Discard</button>
+              <button class="btn outlined" id="previewSqlBtn"><span class="ms sm">code</span>Preview SQL</button>
+              <button class="btn filled" id="commitBtn"><span class="ms sm">check</span>Apply</button>
+            </div>
+          </div>
+          <div class="pager">
+            <button class="icon-btn"><span class="ms">first_page</span></button><button class="icon-btn"><span class="ms">chevron_left</span></button>
+            <span>1–30 of 1,284</span>
+            <button class="icon-btn"><span class="ms">chevron_right</span></button><button class="icon-btn"><span class="ms">last_page</span></button>
+            <span class="sp"></span><span>Double-click a cell to edit · Changes stay pending until applied</span>
+          </div>
+        </section>
+
+        <!-- Structure -->
+        <section class="view v-structure" id="v-structure">
+          <div class="toolbar">
+            <span class="ms" style="color:var(--on-surface-var)">view_column</span><b>public.orders</b><span class="lbl">structure</span>
+            <span class="sp"></span>
+            <button class="btn tonal"><span class="ms sm">add</span>Add column</button>
+            <button class="btn outlined"><span class="ms sm">compare_arrows</span>Compare with another environment</button>
+          </div>
+          <div class="struct" id="struct"></div>
+        </section>
+
+        <!-- ER -->
+        <section class="view v-er" id="v-er">
+          <div class="toolbar">
+            <span class="ms" style="color:var(--on-surface-var)">schema</span><b>public</b><span class="lbl">ER diagram · 4 tables · 3 relations</span>
+            <span class="sp"></span>
+            <button class="icon-btn"><span class="ms">zoom_out</span></button><span class="lbl">100%</span><button class="icon-btn"><span class="ms">zoom_in</span></button>
+            <button class="btn outlined"><span class="ms sm">image</span>SVG / PNG</button>
+          </div>
+          <div class="er" id="er"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Inspector -->
+    <aside class="inspector" id="inspector">
+      <div class="drawer-head">Row details<span class="sp"></span>
+        <div class="seg" id="inspSeg"><button class="on">Form</button><button>JSON</button></div>
+        <button class="icon-btn" id="inspClose"><span class="ms">close</span></button></div>
+      <div class="insp-body" id="inspBody"></div>
+    </aside>
+  </div>
+
+  <footer class="status" id="status"></footer>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="menu" id="menu"></div>
+<div class="snack" id="snack"></div>
+
+<script>
+/* ================= Data ================= */
+// Connection groups: nestable folders. A group can carry shared settings (SSH tunnel, default user) inherited by its connections.
+const GROUPS = [
+  { id: "platform", name: "SOCRadar Platform", icon: "hub", parent: null, ssh: "bastion.socradar.internal" },
+  { id: "platform-eu", name: "EU Region", icon: "public", parent: "platform", ssh: "bastion-eu.socradar.internal" },
+  { id: "analytics", name: "Analytics", icon: "analytics", parent: null },
+  { id: "personal", name: "Personal", icon: "person", parent: null },
+];
+const CONNS = [
+  { id: "dev", name: "dev", group: "platform", env: "dev", host: "dev-db.internal:5432", db: "app", user: "app_rw", ver: "17.2" },
+  { id: "staging", name: "staging", group: "platform", env: "staging", host: "stg-db.internal:5432", db: "app", user: "app_rw", ver: "17.1" },
+  { id: "prod", name: "prod", group: "platform", env: "prod", host: "prod-db-01.internal:5432", db: "app_prod", user: "kamil_ro", ver: "16.4", ssh: true },
+  { id: "prod-eu", name: "prod-eu", group: "platform-eu", env: "prod", host: "prod-eu-db.internal:5432", db: "app_prod", user: "kamil_ro", ver: "16.4", ssh: true },
+  { id: "an-dev", name: "warehouse-dev", group: "analytics", env: "dev", host: "wh-dev.internal:5432", db: "warehouse", user: "analyst", ver: "17.2" },
+  { id: "prod-an", name: "warehouse", group: "analytics", env: "prod", host: "analytics.internal:5432", db: "warehouse", user: "readonly_role", ver: "16.4", roleRO: true },
+  { id: "local", name: "local-pg", group: "personal", env: "local", host: "localhost:5432", db: "app_dev", user: "kamil", ver: "17.2" },
+];
+const SCHEMA = {
+  public: {
+    tables: {
+      users: [["id", "int8", "pk"], ["email", "text"], ["full_name", "text"], ["plan", "plan_t"], ["mrr", "numeric(10,2)"], ["is_active", "bool"], ["created_at", "timestamptz"], ["last_login", "timestamptz"]],
+      orders: [["id", "int8", "pk"], ["user_id", "int8", "fk"], ["status", "order_status"], ["total", "numeric(12,2)"], ["currency", "char(3)"], ["created_at", "timestamptz"]],
+      order_items: [["id", "int8", "pk"], ["order_id", "int8", "fk"], ["sku", "text"], ["qty", "int4"], ["unit_price", "numeric(12,2)"]],
+      invoices: [["id", "int8", "pk"], ["order_id", "int8", "fk"], ["number", "text"], ["issued_at", "date"], ["paid", "bool"]],
+    },
+    views: ["active_users", "monthly_revenue"], functions: ["calc_mrr(int8)", "touch_updated_at()"], sequences: ["users_id_seq", "orders_id_seq"],
+  },
+  billing: { tables: { payments: [["id", "int8", "pk"], ["invoice_id", "int8", "fk"], ["amount", "numeric"], ["provider", "text"]] }, views: [], functions: [], sequences: [] },
+};
+const ROW_COUNTS = { users: "1,284", orders: "48,920", order_items: "131,044", invoices: "47,311", payments: "45,002" };
+const NAMES = ["Ayse Yilmaz", "Mert Kaya", "Deniz Demir", "Can Ozturk", "Elif Sahin", "Burak Arslan", "Zeynep Celik", "Emre Aydin", "Selin Koc", "Ozan Kurt", "Ece Polat", "Kerem Yildiz"];
+const PLANS = ["free", "pro", "team", "enterprise"];
+function mkUsers(n) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    const nm = NAMES[i % NAMES.length], plan = PLANS[(i * 7) % 4];
+    rows.push([1284 - i * 3, nm.toLowerCase().split(" ")[0] + (i > 11 ? i : "") + "@example.com", nm, plan,
+      plan === "free" ? "0.00" : [29, 99, 499][PLANS.indexOf(plan) - 1].toFixed(2), i % 5 !== 3,
+      `2026-${String(10 - (i % 9)).padStart(2, "0")}-${String(28 - (i % 27)).padStart(2, "0")} ${String(8 + i % 12).padStart(2, "0")}:${String((i * 13) % 60).padStart(2, "0")}`,
+      i % 4 === 2 ? null : `2026-10-${String(23 - (i % 20)).padStart(2, "0")} ${String(9 + i % 10).padStart(2, "0")}:05`]);
+  }
+  return rows;
+}
+const USERS = mkUsers(30);
+const ORDERS = Array.from({ length: 30 }, (_, i) => [48920 - i, USERS[i % 30][0], ["paid", "pending", "refunded", "paid", "shipped"][i % 5], (19.9 + i * 37.3).toFixed(2), i % 6 === 0 ? "EUR" : "USD", `2026-10-${String(23 - (i % 22)).padStart(2, "0")} 1${i % 10}:2${i % 6}`]);
+
+const SAVED = [
+  { folder: "Reports", name: "Monthly MRR", sql: "SELECT date_trunc('month', created_at) AS month,\n       sum(mrr) AS mrr\nFROM users\nWHERE is_active\nGROUP BY 1\nORDER BY 1 DESC;" },
+  { folder: "Reports", name: "Plan distribution", sql: "SELECT plan, count(*)\nFROM users\nGROUP BY plan\nORDER BY 2 DESC;" },
+  { folder: "Support", name: "Find user by email", sql: "SELECT *\nFROM users\nWHERE email ILIKE '%' || :email || '%';" },
+  { folder: "Support", name: "Refunds in the last 24h", sql: "SELECT o.id, u.email, o.total\nFROM orders o\nJOIN users u ON u.id = o.user_id\nWHERE o.status = 'refunded'\n  AND o.created_at > now() - interval '1 day';" },
+];
+const HISTORY = [
+  { t: "23:41", conn: "prod", sql: "DELETE FROM sessions WHERE expires_at < now()", st: "blocked", d: "-" },
+  { t: "23:38", conn: "prod", sql: "SELECT count(*) FROM orders WHERE status = 'pending'", st: "ok", d: "41 ms" },
+  { t: "23:20", conn: "dev", sql: "UPDATE users SET plan = 'pro' WHERE id = 1042", st: "ok", d: "6 ms" },
+  { t: "22:57", conn: "staging", sql: "EXPLAIN ANALYZE SELECT * FROM orders WHERE user_id = 77", st: "ok", d: "112 ms" },
+  { t: "22:31", conn: "dev", sql: "SELECT * FROM invoices WHERE paid = false", st: "ok", d: "18 ms" },
+  { t: "Yesterday", conn: "local", sql: "CREATE INDEX orders_user_idx ON orders (user_id)", st: "ok", d: "1.2 s" },
+];
+
+let seq = 10;
+const TABS = [
+  { id: 1, kind: "console", conn: "dev", title: "console", sql: "-- Active pro users, newest first\nSELECT u.id, u.email, u.full_name, u.plan, u.mrr,\n       u.is_active, u.created_at, u.last_login\nFROM users u\nWHERE u.plan IN ('pro', 'team')\nORDER BY u.created_at DESC\nLIMIT 500;", ran: true },
+  { id: 2, kind: "data", conn: "dev", title: "users", table: "users" },
+  { id: 3, kind: "console", conn: "prod", title: "console", sql: "SELECT status, count(*), sum(total)\nFROM orders\nWHERE created_at > now() - interval '7 days'\nGROUP BY status;" },
+  { id: 4, kind: "structure", conn: "prod", title: "orders", table: "orders" },
+  { id: 5, kind: "er", conn: "dev", title: "ER · public" },
+];
+
+const S = {
+  tab: 1, rail: "explorer", theme: "dark", inspector: true, selRow: 0, treeMode: "groups",
+  expanded: new Set(["g:platform", "g:platform-eu", "g:analytics", "g:personal", "c:dev", "c:dev/s:public", "c:dev/s:public/g:tables", "c:dev/s:public/g:tables/t:users"]),
+  envFilter: "all", unlock: {}, edits: {}, settings: { unlockMin: 10, blockNoWhere: true, confirmStaging: true, autoRO: true },
+};
+const ENVS = ["prod", "staging", "dev", "local"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const conn = (id) => CONNS.find(c => c.id === id);
+const group = (id) => GROUPS.find(g => g.id === id);
+const groupPath = (id) => { const out = []; for (let g = group(id); g; g = group(g.parent)) out.unshift(g.name); return out.join(" / "); };
+const curTab = () => TABS.find(t => t.id === S.tab);
+const curConn = () => conn(curTab()?.conn || "dev");
+const unlocked = (c) => c.env === "prod" && (S.unlock[c.id] || 0) > Date.now();
+const readOnly = (c) => c.env === "prod" && !unlocked(c);
+const envColor = (env) => `var(--env-${env})`;
+const label = (c) => `${groupPath(c.group)} / ${c.name}`;
+
+/* ================= Rendering: chrome ================= */
+function renderChrome() {
+  const c = curConn(), app = $("app");
+  app.className = "app env-" + c.env + (unlocked(c) ? " unlocked" : "");
+  document.documentElement.style.setProperty("--env", envColor(c.env));
+  $("connChipLbl").innerHTML = `<span class="grp">${esc(groupPath(c.group))} /</span> ${esc(c.name)} · ${esc(c.db)}`;
+  const mode = readOnly(c) ? "READ-ONLY" : unlocked(c) ? "WRITE UNLOCKED" : "";
+  $("envBadge").innerHTML = (c.env === "prod" ? `<span class="ms sm fill">${readOnly(c) ? "lock" : "lock_open"}</span>` : "") + c.env.toUpperCase() + (mode ? " · " + mode : "");
+  const strip = $("strip");
+  if (c.env === "prod" && readOnly(c)) {
+    strip.innerHTML = `<span class="ms fill">shield_lock</span><span><b>PRODUCTION</b> · ${esc(label(c))} · Read-only connection. Writes are blocked by the app and by PostgreSQL (READ ONLY transaction).${c.roleRO ? " The database role is read-only too." : ""}</span><span class="sp"></span>${c.roleRO ? "" : `<button id="unlockBtn"><span class="ms sm">lock_open</span> Unlock writes…</button>`}`;
+  } else if (unlocked(c)) {
+    strip.innerHTML = `<span class="ms fill">warning</span><span><b>PRODUCTION · WRITES UNLOCKED</b> · ${esc(label(c))} · Every write asks for confirmation and is recorded in the audit log.</span><span class="sp"></span><button id="relockBtn"><span class="ms sm">lock</span> Lock now</button>`;
+  } else if (c.env === "staging") {
+    strip.innerHTML = `<span class="ms fill">science</span><span><b>STAGING</b> · ${esc(label(c))} · Risky statements (DELETE/UPDATE without WHERE, DDL) ask for confirmation.</span>`;
+  } else strip.innerHTML = "";
+  $("unlockBtn")?.addEventListener("click", openUnlock);
+  $("relockBtn")?.addEventListener("click", () => { delete S.unlock[c.id]; renderAll(); snack("lock", "Production connection is read-only again"); });
+  $("countdown").textContent = unlocked(c) ? fmtLeft(S.unlock[c.id] - Date.now()) : "";
+
+  const chipHtml = readOnly(c) ? `<span class="ms">lock</span>read-only` : unlocked(c) ? `<span class="ms">lock_open</span>writes unlocked` : `<span class="ms">edit</span>read-write`;
+  ["modeChip", "modeChip2"].forEach(id => { $(id).innerHTML = chipHtml; $(id).style.borderColor = c.env === "prod" ? "var(--env-prod)" : ""; });
+
+  $("status").innerHTML = `
+    <span class="envs">${c.env.toUpperCase()}</span>
+    <span><span class="ms">${readOnly(c) ? "lock" : "edit"}</span>${readOnly(c) ? "Read-only (BEGIN READ ONLY)" : unlocked(c) ? "Writes unlocked" : "Read-write"}</span>
+    <span><span class="ms">folder</span>${esc(groupPath(c.group))}</span>
+    <span><span class="ms">dns</span>${esc(c.host)}${c.ssh ? " · SSH tunnel" : ""}</span>
+    <span><span class="ms">person</span>${esc(c.user)}</span>
+    <span><span class="ms">sync_alt</span>Auto-commit</span>
+    <span class="sp"></span>
+    <span><span class="ms">key</span>Password: macOS Keychain</span>
+    <span>PostgreSQL ${c.ver}</span><span>UTF8</span><span><span class="ms">speed</span>3 ms</span>`;
+  $("inspector").hidden = !S.inspector || !["console", "data"].includes(curTab().kind);
+  $("inspBtn").classList.toggle("on", S.inspector);
+  $("themeBtn").innerHTML = `<span class="ms">${S.theme === "dark" ? "light_mode" : "dark_mode"}</span>`;
+}
+
+function renderTabs() {
+  $("tabs").innerHTML = TABS.map(t => {
+    const c = conn(t.conn);
+    const ico = { console: "terminal", data: "table", structure: "view_column", er: "schema" }[t.kind];
+    return `<div class="tab ${t.id === S.tab ? "on" : ""}" data-tab="${t.id}" style="--c:${envColor(c.env)}" title="${esc(label(c))}">
+      <span class="ms">${ico}</span>${esc(t.title)}<span class="tag">${c.env === "prod" ? "PROD · " + esc(c.name) : esc(c.name)}</span>
+      ${S.edits[t.id] && Object.keys(S.edits[t.id]).length ? `<span class="ms sm" style="color:var(--warn)">circle</span>` : ""}
+      <span class="x" data-close="${t.id}"><span class="ms sm">close</span></span></div>`;
+  }).join("") + `<button class="icon-btn tab-add" id="newTab" title="New console (⌘T)"><span class="ms">add</span></button>`;
+  document.querySelectorAll("[data-tab]").forEach(el => el.onclick = (e) => {
+    if (e.target.closest("[data-close]")) { closeTab(+e.target.closest("[data-close]").dataset.close); return; }
+    S.tab = +el.dataset.tab; renderAll();
+  });
+  $("newTab").onclick = () => newConsole(curConn().id);
+}
+function closeTab(id) {
+  const i = TABS.findIndex(t => t.id === id); if (i < 0 || TABS.length === 1) return;
+  TABS.splice(i, 1); if (S.tab === id) S.tab = TABS[Math.max(0, i - 1)].id; renderAll();
+}
+function newConsole(connId, sql = "", title = "console") {
+  const t = { id: ++seq, kind: "console", conn: connId, title, sql }; TABS.push(t); S.tab = t.id; renderAll(); $("sql").focus();
+}
+function openTable(connId, table, kind = "data") {
+  let t = TABS.find(x => x.kind === kind && x.conn === connId && x.table === table);
+  if (!t) { t = { id: ++seq, kind, conn: connId, title: table, table }; TABS.push(t); }
+  S.tab = t.id; renderAll();
+}
+function openER(connId) {
+  let t = TABS.find(x => x.kind === "er" && x.conn === connId);
+  if (!t) { t = { id: ++seq, kind: "er", conn: connId, title: "ER · public" }; TABS.push(t); }
+  S.tab = t.id; renderAll();
+}
+
+/* ================= Drawer ================= */
+function renderDrawer() {
+  document.querySelectorAll(".rail-item").forEach(b => b.classList.toggle("on", b.dataset.rail === S.rail));
+  const d = $("drawer");
+  if (S.rail === "explorer") {
+    d.innerHTML = `
+      <div class="drawer-head">Database Explorer<span class="sp"></span>
+        <button class="icon-btn" title="New group" id="addGroup"><span class="ms">create_new_folder</span></button>
+        <button class="icon-btn" title="New connection" id="addConn"><span class="ms">add_link</span></button>
+        <button class="icon-btn" title="Refresh schema"><span class="ms">refresh</span></button></div>
+      <div class="field"><span class="ms sm">search</span><input id="treeSearch" placeholder="Search tables, columns…"></div>
+      <div class="filters">
+        <div class="seg" id="treeMode" title="Group connections by"><button data-tm="groups" class="${S.treeMode === "groups" ? "on" : ""}"><span class="ms">folder</span>Groups</button><button data-tm="env" class="${S.treeMode === "env" ? "on" : ""}"><span class="ms">layers</span>Environment</button></div>
+      </div>
+      <div class="filters">${["all", ...ENVS].map(e => `<button class="chip ${S.envFilter === e ? "on" : ""}" data-envf="${e}">${e === "all" ? "All" : `<span class="env-dot" style="background:${envColor(e)}"></span>${e}`}</button>`).join("")}</div>
+      <div class="drawer-body" id="tree"></div>`;
+    $("addConn").onclick = () => openNewConn();
+    $("addGroup").onclick = () => openGroupDialog();
+    d.querySelectorAll("[data-envf]").forEach(b => b.onclick = () => { S.envFilter = b.dataset.envf; renderDrawer(); });
+    d.querySelectorAll("[data-tm]").forEach(b => b.onclick = () => { S.treeMode = b.dataset.tm; renderDrawer(); });
+    $("treeSearch").oninput = (e) => renderTree(e.target.value.trim().toLowerCase());
+    renderTree("");
+  } else if (S.rail === "saved") {
+    let html = `<div class="drawer-head">Saved queries<span class="sp"></span><button class="icon-btn"><span class="ms">create_new_folder</span></button></div>
+      <div class="field"><span class="ms sm">search</span><input placeholder="Search queries…"></div><div class="drawer-body">`;
+    [...new Set(SAVED.map(s => s.folder))].forEach(f => {
+      html += `<div class="group-lbl"><span class="ms sm">folder</span> ${f}</div>`;
+      SAVED.filter(s => s.folder === f).forEach(s => html += `<div class="li" data-saved="${SAVED.indexOf(s)}"><span class="ms sm" style="color:var(--primary)">description</span><span>${esc(s.name)}</span><span class="r">shared</span><code>${esc(s.sql.split("\n")[0])}</code></div>`);
+    });
+    d.innerHTML = html + `<div style="padding:12px 16px;color:var(--on-surface-var);font-size:12px">Parameterized queries (<code>:email</code>) prompt for values when run. Folders can sync with a repo as plain .sql files.</div></div>`;
+    d.querySelectorAll("[data-saved]").forEach(el => el.onclick = () => { const s = SAVED[+el.dataset.saved]; newConsole(curConn().id, s.sql, s.name); });
+  } else if (S.rail === "history") {
+    d.innerHTML = `<div class="drawer-head">Query history<span class="sp"></span><button class="icon-btn" title="Filter"><span class="ms">filter_list</span></button></div>
+      <div class="field"><span class="ms sm">search</span><input placeholder="Search history…"></div>
+      <div class="drawer-body">${HISTORY.map((h, i) => { const c = conn(h.conn); return `
+        <div class="li" data-hist="${i}"><span class="env-dot" style="background:${envColor(c.env)};margin-top:5px"></span>
+          <span class="t">${h.t} · ${esc(label(c))}</span>
+          <span class="r ${h.st === "blocked" ? "blocked" : ""}">${h.st === "blocked" ? "BLOCKED" : h.d}</span>
+          <code>${esc(h.sql)}</code></div>`; }).join("")}</div>`;
+    d.querySelectorAll("[data-hist]").forEach(el => el.onclick = () => { const h = HISTORY[+el.dataset.hist]; newConsole(h.conn, h.sql + ";"); });
+  } else if (S.rail === "dash") {
+    const items = [
+      ["bar_chart", "Charts from results", "Turn any result set into a bar, line, area, pie, scatter or pivot chart."],
+      ["dashboard_customize", "Dashboards", "Drag and drop cards built from saved queries, like Metabase."],
+      ["tune", "Filters & parameters", "Date ranges and dropdowns wired to :params in saved queries."],
+      ["autorenew", "Auto-refresh & caching", "Scheduled refresh with a minimum interval so production isn't hammered."],
+      ["ios_share", "Export & share", "Export dashboards as PNG / PDF, or share the definition as a file."],
+      ["shield_lock", "Always read-only", "Dashboard queries always run read-only, on every environment."],
+    ];
+    d.innerHTML = `<div class="drawer-head">Dashboards<span class="sp"></span><span class="soon">PLANNED</span></div>
+      <div style="padding:0 16px 6px;color:var(--on-surface-var);font-size:12px">Later phase. Build charts and dashboards from saved queries.</div>
+      <div class="drawer-body">${items.map(([ic, t, p]) => `<div class="plan-card"><b><span class="ms" style="color:var(--tertiary)">${ic}</span>${t}</b><p>${p}</p></div>`).join("")}</div>`;
+  } else if (S.rail === "perf") {
+    const items = [
+      ["groups", "Active sessions", "pg_stat_activity: who is running what, wait events, kill / cancel (blocked on prod unless unlocked)."],
+      ["leaderboard", "Top queries", "pg_stat_statements: slowest and most frequent queries, total time, rows, cache hit ratio."],
+      ["lock", "Locks & blocking", "Blocking chains as a tree: which session holds the lock, who is waiting."],
+      ["bolt", "Index advisor", "Unused and duplicate indexes, missing index hints from sequential scans."],
+      ["compress", "Table bloat & vacuum", "Dead tuples, last autovacuum / analyze, table and index sizes."],
+      ["compare", "Plan comparison", "Compare EXPLAIN plans of the same query across runs or environments."],
+    ];
+    d.innerHTML = `<div class="drawer-head">Performance insights<span class="sp"></span><span class="soon">PLANNED</span></div>
+      <div style="padding:0 16px 6px;color:var(--on-surface-var);font-size:12px">Later phase. Read-only by design, so these work safely on production.</div>
+      <div class="drawer-body">${items.map(([ic, t, p]) => `<div class="plan-card"><b><span class="ms" style="color:var(--tertiary)">${ic}</span>${t}</b><p>${p}</p></div>`).join("")}</div>`;
+  } else if (S.rail === "settings") {
+    const st = S.settings;
+    d.innerHTML = `<div class="drawer-head">Settings</div><div class="drawer-body">
+      <div class="group-lbl">Appearance</div>
+      <div class="set"><div class="row">Theme<span class="sp"></span><div class="seg" id="themeSeg"><button data-th="dark" class="${S.theme === "dark" ? "on" : ""}">Dark</button><button data-th="light" class="${S.theme === "light" ? "on" : ""}">Light</button></div></div></div>
+      <div class="set"><div class="row">Editor font<span class="sp"></span><select class="sel"><option>JetBrains Mono 13</option><option>Fira Code 13</option></select></div></div>
+      <div class="group-lbl">Safety (ADR-0004)</div>
+      <div class="set"><div class="row">Open production connections read-only<span class="sp"></span><span class="switch ${st.autoRO ? "on" : ""}" data-sw="autoRO"></span></div><small>Can be locked by an organization policy.</small></div>
+      <div class="set"><div class="row">Write unlock duration<span class="sp"></span><select class="sel" id="unlockSel">${[5, 10, 15, 30].map(m => `<option ${m === st.unlockMin ? "selected" : ""}>${m}</option>`).join("")}</select> min</div></div>
+      <div class="set"><div class="row">Block DELETE/UPDATE without WHERE on production<span class="sp"></span><span class="switch ${st.blockNoWhere ? "on" : ""}" data-sw="blockNoWhere"></span></div></div>
+      <div class="set"><div class="row">Confirm risky statements on staging<span class="sp"></span><span class="switch ${st.confirmStaging ? "on" : ""}" data-sw="confirmStaging"></span></div></div>
+      <div class="set"><div class="row">Audit log<span class="sp"></span><span class="chip"><span class="ms">folder_open</span>~/.socviewer/audit</span></div><small>Every production write: time, user, SQL, affected rows.</small></div>
+      <div class="group-lbl">Queries</div>
+      <div class="set"><div class="row">Default row limit<span class="sp"></span><select class="sel"><option>500</option><option>1000</option></select></div></div>
+      <div class="set"><div class="row">Statement timeout (production)<span class="sp"></span><select class="sel"><option>30 s</option><option>2 min</option></select></div></div>
+    </div>`;
+    d.querySelectorAll("[data-th]").forEach(b => b.onclick = () => setTheme(b.dataset.th));
+    d.querySelectorAll("[data-sw]").forEach(sw => sw.onclick = () => { st[sw.dataset.sw] = !st[sw.dataset.sw]; sw.classList.toggle("on"); });
+    $("unlockSel").onchange = (e) => st.unlockMin = +e.target.value;
+  }
+}
+
+function renderTree(q) {
+  const out = [];
+  const row = (key, depth, html, opts = {}) => out.push(`<div class="node ${opts.cls || ""} ${opts.sel ? "sel" : ""}" data-key="${key}" ${opts.attrs || ""} style="padding-left:${8 + depth * 14}px">${html}</div>`);
+  const open = (key) => q || S.expanded.has(key);
+  const tw = (key, leaf) => `<span class="tw ms">${leaf ? "" : open(key) ? "expand_more" : "chevron_right"}</span>`;
+  const visible = (c) => S.envFilter === "all" || c.env === S.envFilter;
+  const envDots = (conns) => ENVS.filter(e => conns.some(c => c.env === e)).map(e => `<span class="env-dot" style="background:${envColor(e)}"></span>`).join("");
+
+  const connNode = (c, depth) => {
+    const ck = "c:" + c.id;
+    const tag = `<span class="env-tag" style="color:${envColor(c.env)};border-color:${envColor(c.env)}">${c.env.toUpperCase()}</span>`;
+    row(ck, depth, `${tw(ck)}<span class="env-dot" style="background:${envColor(c.env)}"></span><span class="lbl"><b>${esc(c.name)}</b>${S.treeMode === "env" ? ` <span style="color:var(--on-surface-var);font-weight:400">${esc(groupPath(c.group))}</span>` : ""}</span>
+      ${c.env === "prod" ? `<span class="ms sm" style="color:var(--env-prod)" title="read-only">lock</span>` : ""}
+      <span class="meta hide-hover">${tag}</span>
+      <span class="acts"><button class="icon-btn" data-act="console" data-conn="${c.id}" title="New console"><span class="ms">terminal</span></button><button class="icon-btn" data-act="er" data-conn="${c.id}" title="ER diagram"><span class="ms">schema</span></button></span>`,
+      { sel: curConn().id === c.id });
+    if (!open(ck)) return;
+    Object.entries(SCHEMA).forEach(([sn, sch]) => {
+      const sk = `${ck}/s:${sn}`;
+      row(sk, depth + 1, `${tw(sk)}<span class="ms ico">folder_data</span><span class="lbl">${sn}</span>`);
+      if (!open(sk)) return;
+      [["tables", "Tables", "table"], ["views", "Views", "visibility"], ["functions", "Functions", "function"], ["sequences", "Sequences", "pin"]].forEach(([g, gl, gi]) => {
+        const items = g === "tables" ? Object.keys(sch.tables) : sch[g];
+        if (!items.length) return;
+        const gk = `${sk}/g:${g}`;
+        row(gk, depth + 2, `${tw(gk)}<span class="ms ico">${gi}</span><span class="lbl">${gl}</span><span class="meta">${items.length}</span>`);
+        if (!open(gk)) return;
+        items.forEach(it => {
+          const cols = g === "tables" ? sch.tables[it] : null;
+          if (q && !it.includes(q) && !(cols || []).some(col => col[0].includes(q))) return;
+          const ik = `${gk}/t:${it}`;
+          row(ik, depth + 3, `${tw(ik, !cols)}<span class="ms ico">${gi}</span><span class="lbl">${it}</span>
+            ${cols ? `<span class="meta hide-hover">${ROW_COUNTS[it] || ""}</span><span class="acts"><button class="icon-btn" data-act="data" data-conn="${c.id}" data-t="${it}" title="Open data"><span class="ms">table_view</span></button><button class="icon-btn" data-act="structure" data-conn="${c.id}" data-t="${it}" title="Structure"><span class="ms">view_column</span></button></span>` : ""}`,
+            { attrs: cols ? `data-dbl="${c.id}|${it}"` : "" });
+          if (cols && open(ik)) cols.forEach(([cn, ct, k]) => {
+            if (q && !it.includes(q) && !cn.includes(q)) return;
+            row(`${ik}/${cn}`, depth + 4, `<span class="tw"></span><span class="ms ico ${k === "pk" ? "pk" : ""}">${k === "pk" ? "key" : k === "fk" ? "link" : "check_box_outline_blank"}</span><span class="lbl">${cn}</span><span class="meta">${ct}</span>`);
+          });
+        });
+      });
+    });
+  };
+
+  const groupConns = (gid) => CONNS.filter(c => c.group === gid || GROUPS.some(g => g.parent === gid && groupConns(g.id).includes(c)));
+  const groupNode = (g, depth) => {
+    const all = groupConns(g.id), vis = all.filter(visible);
+    if (!vis.length && S.envFilter !== "all") return;
+    const gk = "g:" + g.id;
+    row(gk, depth, `${tw(gk)}<span class="ms gico fill">${open(gk) ? "folder_open" : g.icon}</span><span class="lbl">${esc(g.name)}</span>
+      <span class="meta hide-hover">${envDots(all)}<span style="margin-left:4px">${all.length}</span></span>
+      <span class="acts"><button class="icon-btn" data-act="addconn" data-g="${g.id}" title="New connection in group"><span class="ms">add_link</span></button><button class="icon-btn" data-act="gsettings" data-g="${g.id}" title="Group settings"><span class="ms">tune</span></button></span>`, { cls: "group" });
+    if (!open(gk)) return;
+    GROUPS.filter(s => s.parent === g.id).forEach(s => groupNode(s, depth + 1));
+    CONNS.filter(c => c.group === g.id && visible(c)).forEach(c => connNode(c, depth + 1));
+  };
+
+  if (S.treeMode === "groups") GROUPS.filter(g => !g.parent).forEach(g => groupNode(g, 0));
+  else ENVS.forEach(e => {
+    const list = CONNS.filter(c => c.env === e && visible(c)); if (!list.length) return;
+    const ek = "e:" + e;
+    if (!S.expanded.has("e-init:" + e)) { S.expanded.add(ek); S.expanded.add("e-init:" + e); }
+    row(ek, 0, `${tw(ek)}<span class="env-dot" style="background:${envColor(e)}"></span><span class="lbl" style="color:${envColor(e)}">${e.toUpperCase()}</span><span class="meta">${list.length}</span>`, { cls: "envhead" });
+    if (open(ek)) list.forEach(c => connNode(c, 1));
+  });
+
+  $("tree").innerHTML = out.join("") + `<div style="padding:14px 16px;color:var(--on-surface-var);font-size:12px"><span class="ms sm">tips_and_updates</span> Double-click a table to open its data. Hover for quick actions. Drag connections between groups.</div>`;
+  $("tree").querySelectorAll(".node").forEach(n => {
+    n.onclick = (e) => {
+      const a = e.target.closest("[data-act]");
+      if (a) { e.stopPropagation();
+        const act = a.dataset.act;
+        if (act === "console") newConsole(a.dataset.conn);
+        else if (act === "er") openER(a.dataset.conn);
+        else if (act === "addconn") openNewConn(a.dataset.g);
+        else if (act === "gsettings") openGroupDialog(a.dataset.g);
+        else openTable(a.dataset.conn, a.dataset.t, act);
+        return; }
+      const k = n.dataset.key; S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k); renderTree(q);
+    };
+    if (n.dataset.dbl) n.ondblclick = () => { const [c, t] = n.dataset.dbl.split("|"); openTable(c, t); };
+  });
+}
+
+/* ================= Console ================= */
+const KW = new Set("SELECT FROM WHERE AND OR NOT IN IS NULL AS ON JOIN LEFT RIGHT INNER OUTER FULL GROUP BY ORDER HAVING LIMIT OFFSET INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE INDEX ALTER DROP TRUNCATE WITH DESC ASC DISTINCT CASE WHEN THEN ELSE END INTERVAL EXPLAIN ANALYZE BEGIN COMMIT ROLLBACK RETURNING ILIKE LIKE BETWEEN EXISTS UNION ALL TRUE FALSE DEFAULT PRIMARY KEY REFERENCES CONSTRAINT ROLE LOGIN PASSWORD GRANT USAGE CONNECT SCHEMA DATABASE TO PRIVILEGES TABLES".split(" "));
+function highlight(src) {
+  return src.replace(/(--[^\n]*)|('(?:[^']|'')*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()|([A-Za-z_][A-Za-z0-9_]*)|([&<>])/g, (m, com, str, num, fn, word, ch) => {
+    if (com) return `<span class="c">${esc(com)}</span>`;
+    if (str) return `<span class="s">${esc(str)}</span>`;
+    if (num) return `<span class="n">${num}</span>`;
+    if (fn) return KW.has(fn.toUpperCase()) ? `<span class="k">${fn}</span>` : `<span class="f">${fn}</span>`;
+    if (word) return KW.has(word.toUpperCase()) ? `<span class="k">${word}</span>` : word;
+    return esc(ch);
+  });
+}
+function syncEditor() {
+  const ta = $("sql"), t = curTab();
+  if (t && t.kind === "console") t.sql = ta.value;
+  $("hl").innerHTML = highlight(ta.value) + "\n";
+  const lines = ta.value.split("\n").length;
+  $("gutter").innerHTML = Array.from({ length: lines }, (_, i) => i + 1).join("<br>");
+  $("hl").scrollTop = ta.scrollTop; $("hl").scrollLeft = ta.scrollLeft; $("gutter").scrollTop = ta.scrollTop;
+}
+$("sql").addEventListener("input", () => { syncEditor(); maybeAutocomplete(); });
+$("sql").addEventListener("scroll", syncEditor);
+
+let charW = 7.8;
+function measure() { const s = document.createElement("span"); s.style.cssText = "font:13px var(--mono);position:absolute;visibility:hidden;white-space:pre"; s.textContent = "M".repeat(40); document.body.appendChild(s); charW = s.getBoundingClientRect().width / 40; s.remove(); }
+
+let acItems = [], acIdx = 0, acStart = 0;
+function maybeAutocomplete(force) {
+  const ta = $("sql"), pos = ta.selectionStart, before = ta.value.slice(0, pos);
+  const m = before.match(/(\w+)\.(\w*)$/), w = before.match(/(\w*)$/)[1];
+  let items = [];
+  if (m) {
+    const alias = m[1].toLowerCase(), pre = m[2].toLowerCase();
+    const aliasMap = {}; ta.value.replace(/\b(?:FROM|JOIN)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi, (_, tb, al) => { aliasMap[tb.toLowerCase()] = tb.toLowerCase(); if (al && !KW.has(al.toUpperCase())) aliasMap[al.toLowerCase()] = tb.toLowerCase(); });
+    const tb = aliasMap[alias] || alias, cols = SCHEMA.public.tables[tb];
+    if (cols) items = cols.filter(c => c[0].startsWith(pre)).map(c => ({ ico: c[2] === "pk" ? "key" : c[2] === "fk" ? "link" : "view_column", label: c[0], ty: c[1] }));
+    acStart = pos - pre.length;
+  } else if (force || (w.length >= 2 && /\b(FROM|JOIN)\s+\w*$/i.test(before))) {
+    items = Object.keys(SCHEMA.public.tables).filter(t => t.startsWith(w.toLowerCase())).map(t => ({ ico: "table", label: t, ty: ROW_COUNTS[t] + " rows" }))
+      .concat(SCHEMA.public.views.filter(v => v.startsWith(w.toLowerCase())).map(v => ({ ico: "visibility", label: v, ty: "view" })));
+    acStart = pos - w.length;
+  }
+  acItems = items; acIdx = 0;
+  const ac = $("ac");
+  if (!items.length) { ac.classList.remove("show"); return; }
+  const lines = before.split("\n"), line = lines.length - 1, col = lines[line].length;
+  ac.style.top = (12 + (line + 1) * 21 - ta.scrollTop + 2) + "px";
+  ac.style.left = Math.min(14 + col * charW - ta.scrollLeft, ta.clientWidth - 270) + "px";
+  renderAC();
+}
+function renderAC() {
+  $("ac").innerHTML = acItems.map((it, i) => `<div class="${i === acIdx ? "on" : ""}" data-ac="${i}"><span class="ms">${it.ico}</span>${it.label}<span class="ty">${it.ty}</span></div>`).join("");
+  $("ac").classList.add("show");
+  $("ac").querySelectorAll("[data-ac]").forEach(d => d.onmousedown = (e) => { e.preventDefault(); acIdx = +d.dataset.ac; acceptAC(); });
+}
+function acceptAC() {
+  const ta = $("sql"), it = acItems[acIdx]; if (!it) return;
+  ta.setRangeText(it.label, acStart, ta.selectionStart, "end"); $("ac").classList.remove("show"); syncEditor(); ta.focus();
+}
+$("sql").addEventListener("keydown", (e) => {
+  const acOpen = $("ac").classList.contains("show");
+  if (acOpen && ["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); acIdx = (acIdx + (e.key === "ArrowDown" ? 1 : -1) + acItems.length) % acItems.length; renderAC(); return; }
+  if (acOpen && (e.key === "Enter" || e.key === "Tab")) { e.preventDefault(); acceptAC(); return; }
+  if (acOpen && e.key === "Escape") { $("ac").classList.remove("show"); return; }
+  if (e.ctrlKey && e.code === "Space") { e.preventDefault(); maybeAutocomplete(true); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); runQuery(); }
+});
+$("sql").addEventListener("blur", () => setTimeout(() => $("ac").classList.remove("show"), 150));
+
+// Simplified stand-in for the Rust classifier (ADR-0004): classify every statement, fail closed on anything unknown.
+function classify(sql) {
+  return sql.replace(/--.*$/gm, "").split(";").map(s => s.trim()).filter(Boolean).map(s => {
+    const kw = s.split(/\s+/)[0].toUpperCase();
+    let kind = "unknown";
+    if (["SELECT", "WITH", "SHOW", "VALUES", "TABLE"].includes(kw)) kind = "read";
+    if (kw === "EXPLAIN") kind = /\bANALYZE\b/i.test(s) && /\b(INSERT|UPDATE|DELETE)\b/i.test(s) ? "write" : "read";
+    if (["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"].includes(kw)) kind = "write";
+    if (["CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE"].includes(kw)) kind = "ddl";
+    if (["SET", "RESET", "BEGIN", "COMMIT", "ROLLBACK", "START", "DO", "CALL"].includes(kw)) kind = "session";
+    if (kind === "read" && /\b(INSERT|UPDATE|DELETE)\b/i.test(s)) kind = "write";
+    const noWhere = (kw === "DELETE" || kw === "UPDATE") && !/\bWHERE\b/i.test(s);
+    return { sql: s, kw, kind, noWhere };
+  });
+}
+
+function setPanel(p) { document.querySelectorAll("#ptabs .ptab").forEach(b => b.classList.toggle("on", b.dataset.p === p)); document.querySelectorAll(".pbody > div").forEach(d => d.classList.toggle("on", d.dataset.p === p)); }
+document.querySelectorAll("#ptabs .ptab").forEach(b => b.onclick = () => setPanel(b.dataset.p));
+
+function log(cls, text) { const t = new Date().toTimeString().slice(0, 8); $("msgs").insertAdjacentHTML("beforeend", `<div><span class="tm">${t}</span><span class="${cls}">${text}</span></div>`); }
+
+function runQuery() {
+  const c = curConn(), stmts = classify($("sql").value);
+  if (!stmts.length) return;
+  const nonRead = stmts.filter(s => s.kind !== "read");
+  const histPush = (st) => { HISTORY.unshift({ t: new Date().toTimeString().slice(0, 5), conn: c.id, sql: stmts.map(s => s.sql).join("; "), st, d: st === "ok" ? "12 ms" : "-" }); if (S.rail === "history") renderDrawer(); };
+  const block = (icon, title, body) => { $("pRes").innerHTML = `<div class="banner block"><span class="ms fill">${icon}</span><div><b class="t">${title}</b>${body}</div></div>`; $("resInfo").textContent = ""; setPanel("res"); };
+
+  if (readOnly(c) && nonRead.length) {
+    const s = nonRead[0];
+    block("shield_lock", `Blocked: ${esc(c.name)} is read-only`,
+      `<code>${s.kw}</code> was classified as <b>${s.kind}</b> and was never sent to the server.
+      ${s.kind === "session" ? "<br>Session and transaction commands (SET, BEGIN, DO…) are always rejected in read-only mode." : ""}
+      ${c.roleRO ? "<br>This connection uses a read-only database role, so writes cannot be unlocked." : "<br>If you really need to write, use <b>Unlock writes</b> in the banner above."}`);
+    log("err", `BLOCKED [${esc(label(c))}] ${esc(s.sql.slice(0, 80))}`); histPush("blocked");
+    return;
+  }
+  if (c.env === "prod" && nonRead.some(s => s.kind === "session")) {
+    block("block", "Blocked", "Session commands such as SET/RESET stay disabled on production, even while writes are unlocked."); return;
+  }
+  if (c.env === "prod" && S.settings.blockNoWhere && nonRead.some(s => s.noWhere)) {
+    block("block", `${nonRead.find(s => s.noWhere).kw} without WHERE is disabled on production`, "Change it in Settings → Safety, or add a WHERE clause."); histPush("blocked"); return;
+  }
+  const risky = nonRead.filter(s => s.noWhere || s.kind === "ddl");
+  const needConfirm = nonRead.length && (c.env === "prod" || ((c.env !== "staging" || S.settings.confirmStaging) && risky.length));
+  if (needConfirm) { confirmWrite(c, nonRead, risky, () => { execute(c, stmts); histPush("ok"); }); return; }
+  execute(c, stmts); histPush("ok");
+}
+
+function execute(c, stmts) {
+  const last = stmts[stmts.length - 1], t = curTab();
+  if (last.kind === "read") {
+    const isOrders = /\bFROM\s+orders\b/i.test(last.sql);
+    if (/^EXPLAIN/i.test(last.sql)) { renderPlan(); setPanel("plan"); log("ok", "EXPLAIN finished · 0.84 ms"); return; }
+    renderResultGrid(isOrders ? "orders" : "users");
+    log("ok", `${isOrders ? ORDERS.length : USERS.length} rows · 14 ms${readOnly(c) ? " · READ ONLY transaction" : ""}`);
+    t.ran = true; setPanel("res");
+  } else {
+    const n = last.noWhere ? "8,412" : "1";
+    $("pRes").innerHTML = `<div class="banner ok"><span class="ms fill" style="color:var(--success)">check_circle</span><div><b class="t">${last.kw} finished · ${n} row(s) affected · 9 ms</b>${c.env === "prod" ? "Recorded in the audit log." : "Committed (auto-commit)."}</div></div>`;
+    $("resInfo").textContent = ""; log("ok", `${last.kw} ${n} row(s)`); setPanel("res");
+  }
+}
+
+function renderResultGrid(table) {
+  const cols = SCHEMA.public.tables[table], rows = table === "orders" ? ORDERS : USERS;
+  $("pRes").innerHTML = `<div class="grid-wrap">${gridHTML(cols, rows)}</div>`;
+  $("resInfo").textContent = `${rows.length} rows · 14 ms · ${table}`;
+  bindGridSelect($("pRes"), cols, rows);
+}
+function cellHTML(v, ty, extra = "") {
+  if (v === null) return `<td class="null ${extra}">NULL</td>`;
+  if (/^(int|numeric)/.test(ty)) return `<td class="num ${extra}">${v}</td>`;
+  if (ty === "bool") return `<td class="bool ${extra}">${v}</td>`;
+  if (/_t$|status/.test(ty)) return `<td class="${extra}"><span class="enum">${v}</span></td>`;
+  return `<td class="${extra}">${esc(v)}</td>`;
+}
+function gridHTML(cols, rows, edits = {}) {
+  return `<table class="grid"><thead><tr><th class="rn">#</th>${cols.map(([n, ty, k]) => `<th>${k === "pk" ? `<span class="ms pk">key</span> ` : k === "fk" ? `<span class="ms">link</span> ` : ""}${n} <span class="ms">unfold_more</span><span class="ty">${ty}</span></th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r, i) => `<tr data-r="${i}" class="${i === S.selRow ? "sel" : ""}"><td class="rn">${i + 1}</td>${r.map((v, j) => { const key = i + ":" + j; const ed = key in edits; return cellHTML(ed ? edits[key] : v, cols[j][1], ed ? "dirty" : "").replace("<td", `<td data-c="${j}"`); }).join("")}</tr>`).join("")}</tbody></table>`;
+}
+function bindGridSelect(root, cols, rows) {
+  root.querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { S.selRow = +tr.dataset.r; root.querySelectorAll("tr.sel").forEach(x => x.classList.remove("sel")); tr.classList.add("sel"); renderInspector(cols, rows); });
+  renderInspector(cols, rows);
+}
+function renderInspector(cols, rows) {
+  const r = rows[S.selRow] || rows[0]; if (!r) { $("inspBody").innerHTML = ""; return; }
+  const json = document.querySelector("#inspSeg button.on").textContent === "JSON";
+  if (json) { const o = {}; cols.forEach((c, i) => o[c[0]] = r[i]); $("inspBody").innerHTML = `<pre class="ddl" style="padding:8px 0">${highlightJSON(JSON.stringify(o, null, 2))}</pre>`; return; }
+  $("inspBody").innerHTML = cols.map(([n, ty, k], i) => `<div class="kv"><div class="k2">${k === "pk" ? `<span class="ms sm pk">key</span>` : ""}${n}<span class="ty">${ty}</span></div><div class="v ${r[i] === null ? "null" : ""}">${r[i] === null ? "NULL" : esc(r[i])}</div></div>`).join("")
+    + `<div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap"><button class="btn tonal"><span class="ms sm">content_copy</span>Copy as INSERT</button><button class="btn outlined"><span class="ms sm">link</span>orders (12)</button></div>`;
+}
+function highlightJSON(s) { return esc(s).replace(/("[^"]*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?)/g, (m, str, colon, kw, num) => str ? (colon ? `<span class="f">${str}</span>:` : `<span class="s">${str}</span>`) : kw ? `<span class="k">${kw}</span>` : `<span class="n">${num}</span>`); }
+document.querySelectorAll("#inspSeg button").forEach(b => b.onclick = () => { document.querySelectorAll("#inspSeg button").forEach(x => x.classList.toggle("on", x === b)); renderView(); });
+
+function renderPlan() {
+  const nodes = [
+    ["<b>Limit</b>", "rows=500", 4, false, 0], ["<b>Sort</b> Key: u.created_at DESC", "rows=612", 18, false, 1],
+    ["<b>Seq Scan</b> on users u", "rows=612 · filter plan = ANY(...)", 74, true, 2],
+  ];
+  $("pPlan").innerHTML = `<div class="plan">${nodes.map(([nm, info, pct, hot, d]) => `<div class="pn"><div class="nm" style="padding-left:${d * 22}px">${d ? "↳ " : ""}${nm}<div style="color:var(--on-surface-var);font-size:11px">${info}</div></div><div class="bar"><i class="${hot ? "hot" : ""}" style="width:${pct}%"></i></div><div class="cost">${pct}% · ${(pct * 0.011).toFixed(2)} ms</div></div>`).join("")}
+    <div class="hint"><span class="ms">lightbulb</span><div><b>Suggestion:</b> an index on <code>users(plan, created_at DESC)</code> could turn this Seq Scan into an Index Scan. <a href="#" style="color:inherit">Add index DDL to console</a></div></div></div>`;
+}
+
+/* ================= Data view ================= */
+function renderData() {
+  const t = curTab(), c = curConn(), cols = SCHEMA.public.tables[t.table] || SCHEMA.billing.tables[t.table], rows = t.table === "orders" ? ORDERS : USERS;
+  $("dataTitle").textContent = "public." + t.table; $("dataCount").textContent = (ROW_COUNTS[t.table] || "?") + " rows";
+  const edits = S.edits[t.id] || {};
+  $("dataGrid").innerHTML = gridHTML(cols, rows, edits);
+  $("addRowBtn").disabled = readOnly(c);
+  bindGridSelect($("dataGrid"), cols, rows);
+  $("dataGrid").querySelectorAll("td[data-c]").forEach(td => td.ondblclick = () => {
+    if (readOnly(c)) { snack("lock", `${label(c)} is read-only: editing is disabled`); return; }
+    const r = +td.parentElement.dataset.r, j = +td.dataset.c;
+    if (cols[j][2] === "pk") { snack("key", "Primary keys can't be edited here"); return; }
+    const key = r + ":" + j, cur = key in edits ? edits[key] : rows[r][j];
+    td.innerHTML = `<input value="${cur === null ? "" : esc(cur)}">`;
+    const inp = td.querySelector("input"); inp.focus(); inp.select();
+    const done = (save) => { if (save && inp.value !== String(rows[r][j] ?? "")) { (S.edits[t.id] ||= {})[key] = inp.value; } renderData(); renderTabs(); };
+    inp.onkeydown = (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
+    inp.onblur = () => done(true);
+  });
+  const n = Object.keys(edits).length;
+  $("pending").classList.toggle("show", n > 0);
+  $("pendingTxt").innerHTML = `<b>${n} pending change${n === 1 ? "" : "s"}</b> · ${new Set(Object.keys(edits).map(k => k.split(":")[0])).size} row(s) · not written to the database yet`;
+}
+function editSQL() {
+  const t = curTab(), cols = SCHEMA.public.tables[t.table], rows = t.table === "orders" ? ORDERS : USERS, byRow = {};
+  Object.entries(S.edits[t.id] || {}).forEach(([k, v]) => { const [r, j] = k.split(":").map(Number); (byRow[r] ||= []).push(`${cols[j][0]} = '${v}'`); });
+  return Object.entries(byRow).map(([r, sets]) => `UPDATE ${t.table} SET ${sets.join(", ")} WHERE id = ${rows[r][0]};`).join("\n");
+}
+$("discardBtn").onclick = () => { delete S.edits[curTab().id]; renderAll(); snack("undo", "Changes discarded"); };
+$("previewSqlBtn").onclick = () => dialog(`<h2><span class="ms">code</span>SQL to apply</h2><p>Runs in a single transaction:</p><pre>${highlight("BEGIN;\n" + editSQL() + "\nCOMMIT;")}</pre><div class="actions"><button class="btn" data-close>Close</button><button class="btn tonal" data-copy><span class="ms sm">content_copy</span>Copy</button></div>`);
+$("commitBtn").onclick = () => {
+  const c = curConn(), t = curTab(), apply = () => { const n = Object.keys(S.edits[t.id] || {}).length; delete S.edits[t.id]; renderAll(); snack("check_circle", `${n} change(s) committed`); };
+  if (c.env === "prod") confirmWrite(c, classify(editSQL()), [], apply); else apply();
+};
+$("addRowBtn").onclick = () => snack("add", "New row added at the top of the grid (mock)");
+
+/* ================= Structure & ER ================= */
+function renderStructure() {
+  const t = curTab(), cols = SCHEMA.public.tables[t.table] || SCHEMA.public.tables.orders;
+  const nullable = (n) => !["id", "user_id", "status", "total", "order_id"].includes(n);
+  $("struct").innerHTML = `
+    <div class="card"><h3><span class="ms">view_column</span>Columns<span class="sp"></span><span style="font-weight:400;color:var(--on-surface-var)">${cols.length}</span></h3>
+      <table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>Notes</th></tr></thead><tbody>
+      ${cols.map(([n, ty, k]) => `<tr><td>${k === "pk" ? `<span class="ms sm pk">key</span> ` : k === "fk" ? `<span class="ms sm">link</span> ` : ""}<b>${n}</b></td><td style="color:var(--syn-fn)">${ty}</td><td>${nullable(n) ? "✓" : ""}</td><td class="${n === "created_at" || k === "pk" ? "" : "null"}">${k === "pk" ? "nextval('orders_id_seq')" : n === "created_at" ? "now()" : "-"}</td><td style="color:var(--on-surface-var);font-family:var(--font)">${k === "fk" ? "→ users.id" : ""}</td></tr>`).join("")}
+      </tbody></table></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px">
+      <div class="card"><h3><span class="ms">bolt</span>Indexes</h3><table class="grid"><tbody>
+        <tr><td><b>orders_pkey</b></td><td>btree (id)</td><td><span class="enum">UNIQUE</span></td></tr>
+        <tr><td><b>orders_user_idx</b></td><td>btree (user_id)</td><td style="color:var(--on-surface-var)">3.2 MB</td></tr>
+        <tr><td><b>orders_created_brin</b></td><td>brin (created_at)</td><td style="color:var(--on-surface-var)">48 kB</td></tr></tbody></table></div>
+      <div class="card"><h3><span class="ms">link</span>Relations</h3><table class="grid"><tbody>
+        <tr><td>user_id</td><td>→ <b>users</b>.id</td><td>ON DELETE CASCADE</td></tr>
+        <tr><td style="color:var(--on-surface-var)">← order_items.order_id</td><td></td><td></td></tr>
+        <tr><td style="color:var(--on-surface-var)">← invoices.order_id</td><td></td><td></td></tr></tbody></table></div>
+    </div>
+    <div class="card"><h3><span class="ms">code</span>DDL<span class="sp"></span><button class="btn tonal" data-copyddl><span class="ms sm">content_copy</span>Copy</button></h3>
+      <pre class="ddl">${highlight(`CREATE TABLE public.orders (\n  id         int8 PRIMARY KEY DEFAULT nextval('orders_id_seq'),\n  user_id    int8 NOT NULL REFERENCES users (id) ON DELETE CASCADE,\n  status     order_status NOT NULL DEFAULT 'pending',\n  total      numeric(12,2) NOT NULL,\n  currency   char(3) DEFAULT 'USD',\n  created_at timestamptz DEFAULT now()\n);\n\nCREATE INDEX orders_user_idx ON orders (user_id);\nCREATE INDEX orders_created_brin ON orders USING brin (created_at);`)}</pre></div>`;
+  $("struct").querySelector("[data-copyddl]").onclick = () => snack("content_copy", "DDL copied to clipboard");
+}
+function renderER() {
+  const T = [["users", 40, 40], ["orders", 360, 70], ["order_items", 680, 40], ["invoices", 680, 300]];
+  const W = 240, H = (n) => 40 + n * 26;
+  const box = ([name, x, y]) => { const cols = SCHEMA.public.tables[name]; return `<g transform="translate(${x},${y})">
+    <rect width="${W}" height="${H(cols.length)}" rx="12" fill="var(--surface-low)" stroke="var(--outline-var)"/>
+    <path d="M0 12a12 12 0 0 1 12-12h${W - 24}a12 12 0 0 1 12 12v24H0z" fill="var(--primary-c)"/>
+    <text x="14" y="24" fill="var(--on-primary-c)" font-weight="700" font-size="13">${name}</text>
+    <text x="${W - 14}" y="24" fill="var(--on-primary-c)" font-size="11" text-anchor="end" opacity=".8">${ROW_COUNTS[name]}</text>
+    ${cols.map(([n, ty, k], i) => `<text x="14" y="${58 + i * 26}" font-size="12" font-family="JetBrains Mono, monospace" fill="${k === "pk" ? "#f2c94c" : k === "fk" ? "var(--primary)" : "var(--on-surface)"}">${k === "pk" ? "🔑 " : k === "fk" ? "↗ " : ""}${n}</text><text x="${W - 14}" y="${58 + i * 26}" font-size="11" text-anchor="end" font-family="JetBrains Mono, monospace" fill="var(--on-surface-var)">${ty}</text>`).join("")}</g>`; };
+  const link = (x1, y1, x2, y2) => `<path d="M${x1} ${y1} C ${(x1 + x2) / 2} ${y1}, ${(x1 + x2) / 2} ${y2}, ${x2} ${y2}" fill="none" stroke="var(--primary)" stroke-width="2"/><circle cx="${x2}" cy="${y2}" r="4" fill="var(--primary)"/>`;
+  $("er").innerHTML = `<svg width="960" height="520" style="display:block;margin:20px">
+    ${link(360, 70 + 84, 280, 40 + 53)}${link(680, 40 + 84, 600, 70 + 53)}${link(680, 300 + 84, 600, 70 + 53)}
+    ${T.map(box).join("")}</svg>`;
+}
+
+/* ================= Views ================= */
+function renderView() {
+  const t = curTab();
+  $("ac").classList.remove("show");
+  ["console", "data", "structure", "er"].forEach(k => $("v-" + k).classList.toggle("on", t.kind === k));
+  if (t.kind === "console") {
+    $("sql").value = t.sql || ""; syncEditor();
+    if (t.ran) { renderResultGrid(/\bFROM\s+orders\b/i.test(t.sql) ? "orders" : "users"); setPanel("res"); }
+    else { $("pRes").innerHTML = `<div class="empty"><div><span class="ms">play_circle</span>Press <b>⌘↵</b> to run the query<br><span style="font-size:12px">Autocomplete: type <code>.</code> after a table or alias, or press <b>Ctrl+Space</b></span></div></div>`; $("resInfo").textContent = ""; }
+  }
+  if (t.kind === "data") renderData();
+  if (t.kind === "structure") renderStructure();
+  if (t.kind === "er") renderER();
+}
+function renderAll() { renderChrome(); renderTabs(); renderDrawer(); renderView(); }
+
+/* ================= Dialogs ================= */
+function dialog(html, cls = "") {
+  const sc = $("scrim"); sc.innerHTML = `<div class="dialog ${cls}">${html}</div>`; sc.classList.add("show");
+  sc.querySelectorAll("[data-close]").forEach(b => b.onclick = closeDialog);
+  sc.querySelector("[data-copy]")?.addEventListener("click", () => { snack("content_copy", "Copied to clipboard"); closeDialog(); });
+  return sc.firstElementChild;
+}
+function closeDialog() { $("scrim").classList.remove("show"); $("scrim").innerHTML = ""; }
+$("scrim").addEventListener("mousedown", (e) => { if (e.target === $("scrim")) closeDialog(); });
+
+function typedConfirm(el, c, okSel) {
+  const inp = el.querySelector("input[data-confirm]"), ok = el.querySelector(okSel);
+  ok.disabled = true; inp.focus(); inp.oninput = () => ok.disabled = inp.value !== c.db;
+}
+function openUnlock() {
+  const c = curConn();
+  const el = dialog(`<h2 style="color:var(--env-prod)"><span class="ms fill">lock_open</span>Unlock writes on production</h2>
+    <p><b>${esc(label(c))}</b> · ${esc(c.host)}</p>
+    <div class="note-box warn"><span class="ms">timer</span><div>Writes will be allowed for ${S.settings.unlockMin} minutes, then the connection goes back to read-only automatically. Each write still asks for its own confirmation.</div></div>
+    <div class="tf"><label>Reason (recorded in the audit log)</label><input placeholder="e.g. INC-4821 fix wrong invoice totals"></div>
+    <div class="tf"><label>Type the database name to confirm: ${esc(c.db)}</label><input data-confirm placeholder="${esc(c.db)}"></div>
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn danger" data-ok>Unlock for ${S.settings.unlockMin} min</button></div>`, "danger");
+  typedConfirm(el, c, "[data-ok]");
+  el.querySelector("[data-ok]").onclick = () => { S.unlock[c.id] = Date.now() + S.settings.unlockMin * 60000; closeDialog(); renderAll(); snack("lock_open", `Writes unlocked for ${S.settings.unlockMin} min`); };
+}
+function confirmWrite(c, nonRead, risky, onOk) {
+  const prod = c.env === "prod";
+  const el = dialog(`<h2 style="color:${prod ? "var(--env-prod)" : "var(--env-staging)"}"><span class="ms fill">warning</span>${prod ? "You are writing to PRODUCTION" : "Risky statement"}</h2>
+    <p><span class="env-tag" style="color:${envColor(c.env)};border-color:${envColor(c.env)}">${c.env.toUpperCase()}</span> ${esc(label(c))} · ${esc(c.db)}</p>
+    <pre>${highlight(nonRead.map(s => s.sql).join(";\n") + ";")}</pre>
+    <div class="note-box"><span class="ms">analytics</span><div>Estimated impact: <b>${risky.some(s => s.noWhere) ? "~8,412 rows (whole table)" : "~1 row"}</b> · planner estimate from EXPLAIN, the statement has not run yet.</div></div>
+    ${risky.some(s => s.noWhere) ? `<div class="note-box warn"><span class="ms">error</span><div><b>No WHERE clause.</b> Every row in the table will be affected.</div></div>` : ""}
+    ${prod ? `<div class="tf"><label>Type the database name to confirm: ${esc(c.db)}</label><input data-confirm placeholder="${esc(c.db)}"></div>` : ""}
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn danger" data-ok><span class="ms sm">play_arrow</span>Run</button></div>`, prod ? "danger" : "");
+  if (prod) typedConfirm(el, c, "[data-ok]");
+  el.querySelector("[data-ok]").onclick = () => { closeDialog(); onOk(); };
+}
+
+function groupOptions(sel) {
+  const opts = []; const walk = (parent, depth) => GROUPS.filter(g => g.parent === parent).forEach(g => { opts.push(`<option value="${g.id}" ${g.id === sel ? "selected" : ""}>${"  ".repeat(depth * 2)}${esc(g.name)}</option>`); walk(g.id, depth + 1); });
+  walk(null, 0); return opts.join("");
+}
+function openGroupDialog(gid) {
+  const g = gid ? group(gid) : { id: null, name: "", icon: "folder", parent: null };
+  const icons = ["folder", "hub", "public", "analytics", "person", "cloud", "storage", "shopping_cart", "security", "science"];
+  let icon = g.icon;
+  const inherits = gid ? CONNS.filter(c => c.group === gid).length : 0;
+  const el = dialog(`<h2><span class="ms">${gid ? "tune" : "create_new_folder"}</span>${gid ? "Group settings" : "New group"}</h2>
+    <p>Groups organize connections by project, team or region. Settings here are inherited by every connection in the group.</p>
+    <div class="tf"><label>Name</label><input id="gName" value="${esc(g.name)}" placeholder="e.g. Payments"></div>
+    <div class="tf"><label>Parent group</label><select id="gParent"><option value="">(top level)</option>${groupOptions(g.parent)}</select></div>
+    <div style="margin-top:14px;font-weight:600">Icon</div>
+    <div class="icons" id="gIcons">${icons.map(i => `<button data-ic="${i}" class="${i === icon ? "on" : ""}"><span class="ms">${i}</span></button>`).join("")}</div>
+    <div style="margin-top:16px;font-weight:600">Shared settings</div>
+    <div class="tf"><label>SSH tunnel (inherited)</label><input value="${esc(g.ssh || "")}" placeholder="bastion host, optional"></div>
+    <div class="tf"><label>Default user</label><input placeholder="optional"></div>
+    ${gid ? `<div class="note-box"><span class="ms">info</span><div>${inherits} connection(s) directly in this group use these settings unless they override them.</div></div>` : ""}
+    <div class="actions">${gid ? `<button class="btn" style="margin-right:auto;color:var(--error)" data-close>Delete group</button>` : ""}<button class="btn" data-close>Cancel</button><button class="btn filled" id="gSave">Save</button></div>`);
+  el.querySelectorAll("[data-ic]").forEach(b => b.onclick = () => { icon = b.dataset.ic; el.querySelectorAll("[data-ic]").forEach(x => x.classList.toggle("on", x === b)); });
+  $("gSave").onclick = () => {
+    const name = $("gName").value.trim() || "New group", parent = $("gParent").value || null;
+    if (gid) Object.assign(g, { name, parent: parent === gid ? g.parent : parent, icon });
+    else { const id = "g" + (++seq); GROUPS.push({ id, name, icon, parent }); S.expanded.add("g:" + id); }
+    closeDialog(); renderAll(); snack("folder", gid ? "Group updated" : "Group created");
+  };
+}
+
+function openNewConn(gid = "platform") {
+  const st = { env: "dev", ro: false };
+  const el = dialog(`<h2><span class="ms">add_link</span>New connection</h2><p>PostgreSQL</p>
+    <div class="dtabs">${["General", "SSH tunnel", "SSL", "Safety"].map((t, i) => `<button class="ptab ${i ? "" : "on"}" data-dt="${i}">${t}</button>`).join("")}</div>
+    <div class="dpane on" data-dp="0">
+      <div class="grid2"><div class="tf"><label>Connection name</label><input id="ncName" value="payments"></div><div class="tf"><label>Group</label><select id="ncGroup">${groupOptions(gid)}</select></div></div>
+      <div class="grid2"><div class="tf"><label>Host</label><input id="ncHost" placeholder="db.example.com"></div><div class="tf"><label>Port</label><input value="5432"></div></div>
+      <div class="grid2"><div class="tf"><label>Database</label><input id="ncDb" value="payments"></div><div class="tf"><label>User</label><input value="kamil"></div></div>
+      <div class="tf"><label>Password</label><input type="password" value="••••••••"><div class="help"><span class="ms sm">key</span> Stored in the OS keychain, never written to disk.</div></div>
+      <div style="margin-top:16px;font-weight:600">Environment <span style="color:var(--error)">*</span></div>
+      <div class="envpick" id="envpick">${["local", "dev", "staging", "prod"].map(e => `<button data-env="${e}" style="--c:${envColor(e)}" class="${e === st.env ? "on" : ""}"><span class="env-dot" style="background:${envColor(e)}"></span>${e.toUpperCase()}</button>`).join("")}</div>
+      <div id="envHint"></div>
+    </div>
+    <div class="dpane" data-dp="1">
+      <div class="note-box"><span class="ms">folder</span><div>Inherited from group: <b>${esc(group(gid)?.ssh || "none")}</b>. Override it below for this connection only.</div></div>
+      <div class="set" style="padding:12px 0"><div class="row">Override SSH tunnel<span class="sp"></span><span class="switch"></span></div></div>
+      <div class="grid2"><div class="tf"><label>Bastion host</label><input value="${esc(group(gid)?.ssh || "")}"></div><div class="tf"><label>Port</label><input value="22"></div></div>
+      <div class="tf"><label>Authentication</label><select><option>SSH agent</option><option>Private key</option><option>Password</option></select></div>
+    </div>
+    <div class="dpane" data-dp="2"><div class="tf"><label>SSL mode</label><select><option>verify-full</option><option>require</option><option>prefer</option><option>disable</option></select></div><div class="tf"><label>CA certificate</label><input placeholder="~/certs/rds-ca.pem"></div></div>
+    <div class="dpane" data-dp="3">
+      <div class="set" style="padding:12px 0"><div class="row">Read-only connection<span class="sp"></span><span class="switch" id="roSw"></span></div><small>Enforced by the app and by a PostgreSQL READ ONLY transaction.</small></div>
+      <div class="set" style="padding:12px 0"><div class="row">Statement timeout<span class="sp"></span><select class="sel"><option>None</option><option>30 s</option><option>2 min</option></select></div></div>
+      <div class="note-box"><span class="ms">verified_user</span><div><b>Safest option:</b> use a database role that only has <code>SELECT</code> on production. <a href="#" style="color:inherit" id="roleSql">Show the SQL to create one</a></div></div>
+    </div>
+    <div class="actions"><button class="btn outlined" id="testBtn" style="margin-right:auto"><span class="ms sm">network_check</span>Test connection</button><button class="btn" data-close>Cancel</button><button class="btn filled" id="saveConn">Save</button></div>`);
+  const upd = () => {
+    el.querySelectorAll("[data-env]").forEach(b => b.classList.toggle("on", b.dataset.env === st.env));
+    $("envHint").innerHTML = st.env === "prod" ? `<div class="note-box warn"><span class="ms">shield_lock</span><div>Production connections <b>always open read-only</b>. Writing requires a temporary unlock. The window gets a red frame.</div></div>` : "";
+    $("roSw").classList.toggle("on", st.env === "prod" || st.ro);
+  };
+  el.querySelectorAll("[data-env]").forEach(b => b.onclick = () => { st.env = b.dataset.env; upd(); });
+  el.querySelectorAll("[data-dt]").forEach(b => b.onclick = () => { el.querySelectorAll("[data-dt]").forEach(x => x.classList.toggle("on", x === b)); el.querySelectorAll("[data-dp]").forEach(p => p.classList.toggle("on", p.dataset.dp === b.dataset.dt)); });
+  $("ncHost").oninput = (e) => { if (/prod|prd|live/i.test(e.target.value) && st.env !== "prod") { st.env = "prod"; upd(); snack("shield_lock", "Host name contains 'prod': environment set to PROD"); } };
+  $("roSw").onclick = () => { if (st.env === "prod") { snack("lock", "Production connections can't be made writable"); return; } st.ro = !st.ro; upd(); };
+  $("testBtn").onclick = () => snack("check_circle", "Connected · PostgreSQL 17.2 · 24 ms");
+  $("roleSql").onclick = (e) => { e.preventDefault(); closeDialog(); newConsole("local", "CREATE ROLE socviewer_ro LOGIN PASSWORD '...';\nGRANT CONNECT ON DATABASE app_prod TO socviewer_ro;\nGRANT USAGE ON SCHEMA public TO socviewer_ro;\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO socviewer_ro;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO socviewer_ro;\nALTER ROLE socviewer_ro SET default_transaction_read_only = on;", "read-only role"); };
+  $("saveConn").onclick = () => {
+    const id = "c" + (++seq), g = $("ncGroup").value;
+    CONNS.push({ id, name: $("ncName").value || "new", group: g, env: st.env, host: ($("ncHost").value || "db.example.com") + ":5432", db: $("ncDb").value || "postgres", user: "kamil", ver: "17.2" });
+    for (let x = group(g); x; x = group(x.parent)) S.expanded.add("g:" + x.id);
+    closeDialog(); S.rail = "explorer"; renderDrawer(); snack("check_circle", "Connection saved");
+  };
+  upd();
+}
+
+/* ================= Command palette ================= */
+function commands() {
+  const cmds = [
+    ["Actions", "terminal", "New SQL console", "⌘T", () => newConsole(curConn().id)],
+    ["Actions", "add_link", "New connection", "", () => openNewConn()],
+    ["Actions", "create_new_folder", "New group", "", () => openGroupDialog()],
+    ["Actions", "play_arrow", "Run query", "⌘↵", runQuery],
+    ["Actions", "dark_mode", "Toggle theme", "", () => setTheme(S.theme === "dark" ? "light" : "dark")],
+    ["Actions", "schema", "Open ER diagram", "", () => openER(curConn().id)],
+  ];
+  if (readOnly(curConn()) && !curConn().roleRO) cmds.push(["Actions", "lock_open", "Unlock writes on production…", "", openUnlock]);
+  CONNS.forEach(c => cmds.push(["Connections", "lan", `${label(c)} · ${c.env.toUpperCase()}`, c.host, () => newConsole(c.id)]));
+  Object.keys(SCHEMA.public.tables).forEach(t => cmds.push(["Tables", "table", `public.${t}`, ROW_COUNTS[t] + " rows", () => openTable(curConn().id, t)]));
+  SAVED.forEach(s => cmds.push(["Saved queries", "bookmark", s.name, s.folder, () => newConsole(curConn().id, s.sql, s.name)]));
+  return cmds;
+}
+function openPalette() {
+  const sc = $("scrim"); sc.innerHTML = `<div class="palette"><input id="palIn" placeholder="Command, table, connection or saved query…"><div class="items" id="palItems"></div></div>`; sc.classList.add("show");
+  let idx = 0, list = [];
+  const draw = () => {
+    const q = $("palIn").value.toLowerCase(); list = commands().filter(c => c[2].toLowerCase().includes(q)); idx = Math.min(idx, Math.max(0, list.length - 1));
+    let g = "", html = "";
+    list.forEach((c, i) => { if (c[0] !== g) { g = c[0]; html += `<div class="grp">${g}</div>`; } html += `<div class="it ${i === idx ? "on" : ""}" data-i="${i}"><span class="ms">${c[1]}</span>${esc(c[2])}<small>${esc(c[3])}</small></div>`; });
+    $("palItems").innerHTML = html || `<div class="it">No results</div>`;
+    $("palItems").querySelectorAll("[data-i]").forEach(d => d.onclick = () => { closeDialog(); list[+d.dataset.i][4](); });
+  };
+  $("palIn").oninput = () => { idx = 0; draw(); };
+  $("palIn").onkeydown = (e) => {
+    if (e.key === "ArrowDown") { idx = Math.min(idx + 1, list.length - 1); draw(); e.preventDefault(); }
+    if (e.key === "ArrowUp") { idx = Math.max(idx - 1, 0); draw(); e.preventDefault(); }
+    if (e.key === "Enter" && list[idx]) { closeDialog(); list[idx][4](); }
+    if (e.key === "Escape") closeDialog();
+  };
+  draw(); $("palIn").focus();
+}
+$("searchBtn").onclick = openPalette;
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+  if (e.key === "Escape" && $("scrim").classList.contains("show")) closeDialog();
+});
+
+/* ================= Menus / misc ================= */
+function menu(anchor, items) {
+  const m = $("menu"), r = anchor.getBoundingClientRect();
+  m.innerHTML = items.map((it, i) => it === "-" ? `<hr style="border:0;border-top:1px solid var(--outline-var);margin:4px 0">` : `<div data-m="${i}">${it[0]}${it[1]}<small>${it[2] || ""}</small></div>`).join("");
+  m.style.top = r.bottom + 4 + "px"; m.style.left = Math.min(r.left, innerWidth - 280) + "px"; m.classList.add("show");
+  m.querySelectorAll("[data-m]").forEach(d => d.onclick = () => { m.classList.remove("show"); items[+d.dataset.m][3]?.(); });
+}
+document.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu")) $("menu").classList.remove("show"); });
+const ic = (n) => `<span class="ms sm">${n}</span>`;
+const exportItems = [[ic("csv"), "CSV", "", () => snack("download", "users.csv saved")], [ic("data_object"), "JSON", "", () => snack("download", "users.json saved")],
+  [ic("code"), "SQL INSERT statements", "", () => snack("content_copy", "INSERT statements copied")], [ic("table"), "Markdown table", "", () => snack("content_copy", "Markdown copied")], [ic("grid_on"), "Excel (.xlsx)", "", () => snack("download", "users.xlsx saved")]];
+$("exportBtn").onclick = (e) => menu(e.currentTarget, exportItems);
+$("exportBtn2").onclick = (e) => menu(e.currentTarget, exportItems);
+$("connChip").onclick = (e) => {
+  const items = [];
+  const walk = (parent, depth) => GROUPS.filter(g => g.parent === parent).forEach(g => {
+    items.push([`<span style="width:${depth * 14}px"></span>${ic(g.icon)}`, `<b>${esc(g.name)}</b>`, "", null]);
+    walk(g.id, depth + 1);
+    CONNS.filter(c => c.group === g.id).forEach(c => items.push([`<span style="width:${(depth + 1) * 14}px"></span><span class="env-dot" style="background:${envColor(c.env)}"></span>`, esc(c.name), c.env.toUpperCase(), () => newConsole(c.id)]));
+  });
+  walk(null, 0); menu(e.currentTarget, items);
+};
+document.querySelectorAll("[data-open-struct]").forEach(b => b.onclick = () => openTable(curConn().id, curTab().table, "structure"));
+$("runBtn").onclick = runQuery;
+$("explainBtn").onclick = () => { renderPlan(); setPanel("plan"); };
+$("fmtBtn").onclick = () => snack("format_align_left", "SQL formatted");
+$("saveBtn").onclick = () => snack("bookmark_add", "Added to saved queries");
+document.querySelectorAll("#txSeg button").forEach(b => b.onclick = () => { document.querySelectorAll("#txSeg button").forEach(x => x.classList.toggle("on", x === b)); snack("sync_alt", b.textContent === "Manual" ? "Manual commit: the transaction stays open until you COMMIT" : "Auto-commit"); });
+$("themeBtn").onclick = () => setTheme(S.theme === "dark" ? "light" : "dark");
+$("inspBtn").onclick = () => { S.inspector = !S.inspector; renderChrome(); };
+$("inspClose").onclick = () => { S.inspector = false; renderChrome(); };
+document.querySelectorAll(".rail-item").forEach(b => b.onclick = () => { if (b.dataset.rail === "er") { openER(curConn().id); return; } S.rail = b.dataset.rail; renderDrawer(); });
+function setTheme(th) { S.theme = th; document.documentElement.dataset.theme = th; renderChrome(); if (S.rail === "settings") renderDrawer(); if (curTab().kind === "er") renderER(); }
+
+let snackT;
+function snack(icon, text) { const s = $("snack"); s.innerHTML = `<span class="ms">${icon}</span>${esc(text)}`; s.classList.add("show"); clearTimeout(snackT); snackT = setTimeout(() => s.classList.remove("show"), 2600); }
+function fmtLeft(ms) { const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60; return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`; }
+setInterval(() => {
+  let changed = false;
+  Object.entries(S.unlock).forEach(([id, until]) => { if (until <= Date.now()) { delete S.unlock[id]; changed = true; snack("lock", `${label(conn(id))}: unlock expired, read-only again`); } });
+  if (changed) renderAll(); else if (unlocked(curConn())) $("countdown").textContent = fmtLeft(S.unlock[curConn().id] - Date.now());
+}, 1000);
+
+document.fonts?.ready.then(measure);
+measure();
+log("info", "Connected to SOCRadar Platform / dev · PostgreSQL 17.2 · 3 ms");
+log("ok", "30 rows · 14 ms");
+renderAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocViewer Mockup</title>
+<style>
+  :root {
+    --bg: #1e1f22; --panel: #2b2d30; --panel-2: #26282b; --line: #393b40;
+    --text: #dfe1e5; --muted: #8c8f96; --accent: #3574f0;
+    --env-local: #8c8f96; --env-dev: #4caf50; --env-staging: #f0a030; --env-prod: #e5484d;
+    --env: var(--env-local);
+    --tint: transparent;
+    --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  body { padding: 16px; }
+  .note { max-width: 1280px; margin: 0 auto 10px; color: var(--muted); font-size: 12px; }
+
+  /* Window */
+  .win { max-width: 1280px; height: calc(100vh - 70px); min-height: 560px; margin: 0 auto;
+    background: var(--bg); border: 4px solid var(--env); border-radius: 10px; overflow: hidden;
+    display: grid; grid-template-rows: 38px 1fr 24px; position: relative; transition: border-color .2s; }
+  .win.unlocked { border-image: repeating-linear-gradient(45deg, var(--env-prod) 0 12px, #f5c400 12px 24px) 4; }
+
+  .titlebar { display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel);
+    border-bottom: 1px solid var(--line); }
+  .dots { display: flex; gap: 6px; } .dots i { width: 11px; height: 11px; border-radius: 50%; background: #555; display: block; }
+  .app { font-weight: 600; } .crumb { color: var(--muted); }
+  .badge { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 4px;
+    font-weight: 700; font-size: 11px; letter-spacing: .06em; background: var(--env); color: #fff; }
+  .badge.ro::before { content: "🔒"; } .badge.rw-unlock::before { content: "⚠"; }
+  .countdown { font-family: var(--mono); font-size: 12px; color: #f5c400; display: none; }
+  .win.unlocked .countdown { display: inline; }
+  .btn { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px;
+    padding: 4px 10px; font: inherit; cursor: pointer; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.danger { background: var(--env-prod); border-color: var(--env-prod); color: #fff; }
+  .btn[hidden] { display: none; }
+
+  .main { display: grid; grid-template-columns: 260px 1fr; min-height: 0; }
+  .side { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; padding: 8px 0; }
+  .side h4 { margin: 6px 12px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .conn { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; border-left: 3px solid transparent; }
+  .conn:hover { background: #ffffff08; }
+  .conn.active { background: #ffffff10; border-left-color: var(--c); }
+  .conn .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .conn .tag { margin-left: auto; font-size: 10px; font-weight: 700; color: var(--c); border: 1px solid var(--c);
+    border-radius: 3px; padding: 0 4px; }
+  .tree { font-family: var(--mono); font-size: 12px; padding: 4px 12px 4px 22px; color: var(--muted); }
+  .tree div { padding: 2px 0; white-space: nowrap; } .tree .t { color: var(--text); }
+
+  .work { display: grid; grid-template-rows: 34px 1fr 6px 1fr; min-height: 0; min-width: 0; background: var(--bg); }
+  .titlebar { min-width: 0; } .crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .badge, .btn { white-space: nowrap; flex: none; }
+  .toolbar { overflow-x: auto; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .toolbar .sp { flex: 1; } .toolbar .lbl { color: var(--muted); font-size: 12px; }
+  .editor { position: relative; min-height: 0; background: linear-gradient(var(--tint), var(--tint)), var(--bg); }
+  textarea { width: 100%; height: 100%; resize: none; border: 0; outline: 0; padding: 12px 14px; background: transparent;
+    color: var(--text); font: 13px/1.6 var(--mono); }
+  .split { background: var(--line); }
+  .results { min-height: 0; display: grid; grid-template-rows: auto 1fr; background: linear-gradient(var(--tint), var(--tint)), var(--bg); }
+  .rhead { display: flex; gap: 12px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .grid-wrap { overflow: auto; }
+  table { border-collapse: collapse; font: 12px var(--mono); width: 100%; }
+  th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid #ffffff0d; border-right: 1px solid #ffffff0d; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 500; }
+  td.n { color: var(--muted); width: 40px; }
+  .ro-grid td { cursor: not-allowed; }
+
+  .banner { display: none; margin: 10px; padding: 10px 12px; border-radius: 6px; border: 1px solid; font-size: 13px; }
+  .banner.show { display: block; }
+  .banner.block { border-color: var(--env-prod); background: #e5484d1f; }
+  .banner.ok { border-color: var(--env-dev); background: #4caf501a; }
+  .banner .ttl { display: block; margin-bottom: 4px; font-weight: 700; } .banner code { font-family: var(--mono); color: #ffb4b6; }
+
+  .status { display: flex; gap: 14px; align-items: center; padding: 0 10px; font-size: 11px; color: var(--muted);
+    background: var(--panel); border-top: 1px solid var(--line); }
+  .status .env { color: #fff; background: var(--env); padding: 0 8px; border-radius: 3px; font-weight: 700; }
+
+  /* Modal */
+  .modal-bg { position: absolute; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; }
+  .modal-bg.show { display: flex; }
+  .modal { width: min(460px, 92%); background: var(--panel); border: 2px solid var(--env-prod); border-radius: 8px; padding: 18px; }
+  .modal h3 { margin: 0 0 8px; color: #ff8a8d; } .modal p { color: var(--muted); margin: 6px 0; }
+  .modal input { width: 100%; margin: 10px 0; padding: 7px 9px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 5px; color: var(--text); font: 13px var(--mono); }
+  .modal .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal pre { background: var(--bg); padding: 8px; border-radius: 5px; font: 12px var(--mono); white-space: pre-wrap; margin: 8px 0; }
+
+  @media (max-width: 760px) { .main { grid-template-columns: 1fr; } .side { display: none; } .crumb { display: none; } }
+</style>
+</head>
+<body>
+<p class="note">SocViewer UI mockup (ADR-0004). Soldan bağlantı değiştir, hazır sorguları dene, prod'da "Write unlock" akışını gör. Gerçek DB yok, her şey sahte.</p>
+
+<div class="win" id="win">
+  <div class="titlebar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <span class="app">SocViewer</span>
+    <span class="crumb" id="crumb">local-pg / app_dev / public</span>
+    <span class="countdown" id="countdown">09:59</span>
+    <span class="badge" id="badge">LOCAL</span>
+    <button class="btn danger" id="unlockBtn" hidden>Write unlock…</button>
+    <button class="btn" id="relockBtn" hidden>🔒 Tekrar kilitle</button>
+  </div>
+
+  <div class="main">
+    <aside class="side">
+      <h4>Bağlantılar</h4>
+      <div id="conns"></div>
+      <h4 style="margin-top:14px">Şema</h4>
+      <div class="tree">
+        <div>▾ public</div>
+        <div>&nbsp;&nbsp;▾ tables</div>
+        <div class="t">&nbsp;&nbsp;&nbsp;&nbsp;▸ users</div>
+        <div class="t">&nbsp;&nbsp;&nbsp;&nbsp;▸ orders</div>
+        <div class="t">&nbsp;&nbsp;&nbsp;&nbsp;▸ invoices</div>
+        <div>&nbsp;&nbsp;▸ views</div>
+        <div>&nbsp;&nbsp;▸ functions</div>
+      </div>
+    </aside>
+
+    <section class="work">
+      <div class="toolbar">
+        <button class="btn primary" id="runBtn">▶ Run <span style="opacity:.7">⌘↵</span></button>
+        <span class="lbl">Örnek:</span>
+        <button class="btn" data-q="select">SELECT</button>
+        <button class="btn" data-q="update">UPDATE</button>
+        <button class="btn" data-q="nowhere">DELETE (WHERE yok)</button>
+        <button class="btn" data-q="sneaky">Sinsi SET</button>
+        <span class="sp"></span>
+        <span class="lbl" id="modeLbl">read-write</span>
+      </div>
+      <div class="editor"><textarea id="sql" spellcheck="false"></textarea></div>
+      <div class="split"></div>
+      <div class="results">
+        <div>
+          <div class="banner" id="banner"></div>
+          <div class="rhead" id="rhead">Henüz sorgu çalıştırılmadı</div>
+        </div>
+        <div class="grid-wrap"><table id="grid"></table></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="status">
+    <span class="env" id="stEnv">LOCAL</span>
+    <span id="stMode">read-write</span>
+    <span id="stHost">localhost:5432</span>
+    <span style="margin-left:auto">PostgreSQL 17.2 · UTF8</span>
+  </div>
+
+  <div class="modal-bg" id="modalBg">
+    <div class="modal" id="modal"></div>
+  </div>
+</div>
+
+<script>
+const CONNS = [
+  { id: "local", name: "local-pg", env: "local", host: "localhost:5432", db: "app_dev" },
+  { id: "dev", name: "dev-cluster", env: "dev", host: "dev-db.internal:5432", db: "app" },
+  { id: "staging", name: "staging-main", env: "staging", host: "stg-db.internal:5432", db: "app" },
+  { id: "prod", name: "prod-main", env: "prod", host: "prod-db-01.internal:5432", db: "app_prod" },
+];
+const QUERIES = {
+  select: "SELECT id, email, plan, created_at\nFROM users\nWHERE plan = 'pro'\nORDER BY created_at DESC\nLIMIT 50;",
+  update: "UPDATE users\nSET plan = 'free'\nWHERE id = 1042;",
+  nowhere: "DELETE FROM orders;",
+  sneaky: "SET default_transaction_read_only = off;\nDELETE FROM invoices WHERE id = 7;",
+};
+const ROWS = [
+  [1042, "ayse@example.com", "pro", "2026-10-21 09:12"], [1038, "mert@example.com", "pro", "2026-10-19 17:40"],
+  [1021, "deniz@example.com", "pro", "2026-10-11 08:03"], [998, "can@example.com", "pro", "2026-09-30 22:15"],
+  [975, "elif@example.com", "pro", "2026-09-18 13:27"], [940, "burak@example.com", "pro", "2026-09-02 11:00"],
+];
+
+const $ = (id) => document.getElementById(id);
+const state = { conn: CONNS[0], unlockedUntil: 0, timer: null };
+
+function isProd() { return state.conn.env === "prod"; }
+function isUnlocked() { return isProd() && Date.now() < state.unlockedUntil; }
+function readOnly() { return isProd() && !isUnlocked(); }
+
+// Simplified stand-in for the Rust classifier: classify every statement, fail closed on anything unknown.
+function classify(sql) {
+  const stmts = sql.replace(/--.*$/gm, "").split(";").map(s => s.trim()).filter(Boolean);
+  return stmts.map(s => {
+    const kw = s.split(/\s+/)[0].toUpperCase();
+    let kind = "unknown";
+    if (["SELECT", "WITH", "EXPLAIN", "SHOW", "VALUES", "TABLE"].includes(kw)) kind = "read";
+    if (["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"].includes(kw)) kind = "write";
+    if (["CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE"].includes(kw)) kind = "ddl";
+    if (["SET", "RESET", "BEGIN", "COMMIT", "ROLLBACK", "START", "DO", "CALL"].includes(kw)) kind = "session";
+    if (kind === "read" && /\b(INSERT|UPDATE|DELETE)\b/i.test(s)) kind = "write"; // writable CTE
+    const noWhere = (kw === "DELETE" || kw === "UPDATE") && !/\bWHERE\b/i.test(s);
+    return { sql: s, kw, kind, noWhere };
+  });
+}
+
+function renderConns() {
+  $("conns").innerHTML = CONNS.map(c => `
+    <div class="conn ${c.id === state.conn.id ? "active" : ""}" data-id="${c.id}" style="--c: var(--env-${c.env})">
+      <span class="dot"></span><span>${c.name}</span><span class="tag">${c.env.toUpperCase()}</span>
+    </div>`).join("");
+  document.querySelectorAll(".conn").forEach(el => el.onclick = () => {
+    state.conn = CONNS.find(c => c.id === el.dataset.id);
+    state.unlockedUntil = 0; clearInterval(state.timer);
+    hideBanner(); clearGrid(); render();
+  });
+}
+
+function render() {
+  const c = state.conn, root = document.documentElement.style, win = $("win");
+  root.setProperty("--env", `var(--env-${c.env})`);
+  root.setProperty("--tint", isProd() ? (isUnlocked() ? "#e5484d1c" : "#e5484d0d") : "transparent");
+  win.classList.toggle("unlocked", isUnlocked());
+  const mode = readOnly() ? "READ-ONLY" : isUnlocked() ? "WRITE UNLOCKED" : "read-write";
+  const badge = $("badge");
+  badge.textContent = c.env.toUpperCase() + (isProd() ? " · " + mode : "");
+  badge.className = "badge " + (readOnly() ? "ro" : isUnlocked() ? "rw-unlock" : "");
+  $("crumb").textContent = `${c.name} / ${c.db} / public`;
+  $("unlockBtn").hidden = !readOnly();
+  $("relockBtn").hidden = !isUnlocked();
+  $("modeLbl").textContent = mode;
+  $("stEnv").textContent = c.env.toUpperCase();
+  $("stMode").textContent = mode + (readOnly() ? " (BEGIN READ ONLY)" : "");
+  $("stHost").textContent = c.host;
+  $("grid").classList.toggle("ro-grid", readOnly());
+  renderConns();
+}
+
+function tick() {
+  const left = state.unlockedUntil - Date.now();
+  if (left <= 0) { clearInterval(state.timer); state.unlockedUntil = 0; render();
+    showBanner("ok", "Write unlock süresi doldu", "Bağlantı otomatik olarak tekrar read-only yapıldı."); return; }
+  const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+  $("countdown").textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function modal(html, onOk) {
+  $("modal").innerHTML = html; $("modalBg").classList.add("show");
+  const input = $("modal").querySelector("input"), ok = $("modal").querySelector("[data-ok]");
+  if (input) { ok.disabled = true; input.focus();
+    input.oninput = () => ok.disabled = input.value !== state.conn.db; }
+  $("modal").querySelector("[data-cancel]").onclick = closeModal;
+  ok.onclick = () => { closeModal(); onOk(); };
+}
+function closeModal() { $("modalBg").classList.remove("show"); }
+
+$("unlockBtn").onclick = () => modal(`
+  <h3>⚠ Prod'a yazma izni</h3>
+  <p><b>${state.conn.name}</b> (${state.conn.host}) için 10 dakikalık yazma izni açılacak. Süre dolunca otomatik read-only olur.</p>
+  <p>Onaylamak için veritabanı adını yaz: <code>${state.conn.db}</code></p>
+  <input placeholder="${state.conn.db}">
+  <div class="row"><button class="btn" data-cancel>Vazgeç</button><button class="btn danger" data-ok>10 dk unlock</button></div>`,
+  () => { state.unlockedUntil = Date.now() + 10 * 60 * 1000; state.timer = setInterval(tick, 1000); tick(); hideBanner(); render(); });
+
+$("relockBtn").onclick = () => { state.unlockedUntil = 0; clearInterval(state.timer); render(); };
+
+function showBanner(type, title, body) { const b = $("banner"); b.className = `banner show ${type}`; b.innerHTML = `<span class="ttl">${title}</span>${body}`; }
+function hideBanner() { $("banner").className = "banner"; }
+function clearGrid() { $("grid").innerHTML = ""; $("rhead").textContent = "Henüz sorgu çalıştırılmadı"; }
+
+function run() {
+  hideBanner();
+  const stmts = classify($("sql").value);
+  if (!stmts.length) return;
+  const nonRead = stmts.filter(s => s.kind !== "read");
+
+  if (readOnly() && nonRead.length) {
+    const s = nonRead[0];
+    clearGrid();
+    showBanner("block", "🔒 Engellendi: bağlantı READ-ONLY",
+      `<code>${s.kw}</code> ifadesi <b>${s.kind}</b> olarak sınıflandı. Prod bağlantısında sadece okuma sorguları çalışır.
+       ${s.kind === "session" ? "<br>Oturum ayarlarını değiştiren komutlar (SET, BEGIN, DO…) read-only modda her zaman reddedilir." : ""}
+       <br>Yazman gerekiyorsa sağ üstten <b>Write unlock</b> kullan.`);
+    return;
+  }
+  if (nonRead.some(s => s.kind === "session") && !readOnly() && isProd()) {
+    // Even unlocked, session-level changes stay blocked on prod.
+    showBanner("block", "Engellendi", "Prod'da oturum ayarı değiştiren komutlar (SET, RESET…) unlock modunda da kapalı."); return;
+  }
+  const risky = nonRead.filter(s => s.noWhere || s.kind === "ddl");
+  const needConfirm = nonRead.length && (isProd() || (state.conn.env === "staging" && risky.length) || risky.length);
+  if (needConfirm) {
+    const typed = isProd() || risky.length;
+    modal(`
+      <h3>${isProd() ? "⚠ PROD'a yazılacak" : "⚠ Riskli sorgu"}</h3>
+      <p>${state.conn.name} · <b>${state.conn.env.toUpperCase()}</b></p>
+      <pre>${nonRead.map(s => s.sql).join(";\n")};</pre>
+      ${risky.some(s => s.noWhere) ? "<p style='color:#ff8a8d'><b>WHERE yok:</b> tablodaki tüm satırlar etkilenecek.</p>" : ""}
+      ${typed ? `<p>Onay için veritabanı adını yaz: <code>${state.conn.db}</code></p><input placeholder="${state.conn.db}">` : ""}
+      <div class="row"><button class="btn" data-cancel>Vazgeç</button><button class="btn danger" data-ok>Çalıştır</button></div>`,
+      () => fakeExecute(stmts));
+    return;
+  }
+  fakeExecute(stmts);
+}
+
+function fakeExecute(stmts) {
+  const last = stmts[stmts.length - 1];
+  if (last.kind === "read") {
+    $("grid").innerHTML = `<tr><th></th><th>id</th><th>email</th><th>plan</th><th>created_at</th></tr>` +
+      ROWS.map((r, i) => `<tr><td class="n">${i + 1}</td>${r.map(v => `<td>${v}</td>`).join("")}</tr>`).join("");
+    $("rhead").textContent = `${ROWS.length} satır · 14 ms` + (readOnly() ? " · read-only transaction" : "");
+  } else {
+    clearGrid();
+    $("rhead").textContent = `${last.kw} tamamlandı · ${last.noWhere ? "8.412" : "1"} satır etkilendi · 9 ms`;
+    showBanner("ok", "Tamamlandı", isProd() ? "Prod'a yazıldı. İşlem audit log'a kaydedildi." : "Sorgu başarıyla çalıştı.");
+  }
+}
+
+$("runBtn").onclick = run;
+$("sql").addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); } });
+document.querySelectorAll("[data-q]").forEach(b => b.onclick = () => { $("sql").value = QUERIES[b.dataset.q]; hideBanner(); });
+$("sql").value = QUERIES.select;
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Mimari Karar Kayıtları (ADR)
+
+Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu tablo güncellenir.
+
+| #    | Başlık                                                                                  | Durum         | Tarih      |
+|------|-----------------------------------------------------------------------------------------|---------------|------------|
+| 0001 | [ADR kullanımı](0001-adr-kullanimi.md)                                                  | Kabul edildi  | 2026-10-23 |
+| 0002 | [Tauri 2 + React + TypeScript](0002-tauri-react-typescript.md)                          | Kabul edildi  | 2026-10-23 |
+| 0003 | [İlk hedef PostgreSQL](0003-ilk-hedef-postgresql.md)                                    | Kabul edildi  | 2026-10-23 |
+| 0004 | [Ortam etiketleri ve read-only koruma](0004-ortam-etiketleri-ve-read-only-koruma.md)    | Kabul edildi  | 2026-10-23 |
+| 0005 | [Material 3 tasarım dili](0005-material-3-tasarim-dili.md)                              | Kabul edildi  | 2026-10-23 |
+| 0006 | [Arayüz dili İngilizce](0006-arayuz-dili-ingilizce.md)                                  | Kabul edildi  | 2026-10-23 |
+| 0007 | [Bağlantı grupları](0007-baglanti-gruplari.md)                                          | Kabul edildi  | 2026-10-23 |
+| 0008 | [Danger zone görsel dilinin yumuşatılması](0008-danger-zone-gorsel-dilinin-yumusatilmasi.md) | Kabul edildi  | 2026-10-23 |
+| 0009 | [Frontend yığını ve uygulama iskeleti](0009-frontend-yigini.md)                         | Kabul edildi  | 2026-10-23 |

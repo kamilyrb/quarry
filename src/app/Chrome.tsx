@@ -1,0 +1,107 @@
+// Window chrome: top bar, danger strip, navigation rail and status bar.
+import { isTauri } from "../api";
+import { Icon } from "../components/Icon";
+import { t, type MessageKey } from "../i18n";
+import { groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
+import { useActiveConnection, useApp, type Rail } from "../state/store";
+
+export function TopBar() {
+  const c = useActiveConnection();
+  const { workspace, unlocks, theme, toggleTheme } = useApp();
+  const ro = c ? isReadOnly(c, unlocks) : false;
+  return (
+    <header className="topbar">
+      <div className="logo"><span className="mark"><Icon name="database" small /></span>{t("app.name")}</div>
+      {c && (
+        <button className="conn-chip">
+          <span className="dot" />
+          <span><span className="grp">{groupPath(workspace.groups, c.group)} /</span> {c.name} · {c.database}</span>
+          <Icon name="expand_more" small />
+        </button>
+      )}
+      <div className="search"><Icon name="search" />{t("search.placeholder")}<kbd>⌘K</kbd></div>
+      {c && (
+        <span className="env-badge">
+          {c.env === "prod" && <Icon name={ro ? "lock" : "lock_open"} small fill />}
+          {t(`env.${c.env}` as MessageKey)}
+          {c.env === "prod" && ` · ${t(ro ? "mode.readOnly" : "mode.unlocked")}`}
+        </span>
+      )}
+      <button className="icon-btn" title={t("theme.toggle")} onClick={toggleTheme}>
+        <Icon name={theme === "dark" ? "light_mode" : "dark_mode"} />
+      </button>
+    </header>
+  );
+}
+
+export function DangerStrip() {
+  const c = useActiveConnection();
+  const { workspace, unlocks, lock } = useApp();
+  if (!c || (c.env !== "prod" && c.env !== "staging")) return <div className="strip" />;
+  const path = `${groupPath(workspace.groups, c.group)} / ${c.name}`;
+  if (c.env === "staging") {
+    return (
+      <div className="strip">
+        <Icon name="science" fill /><span><b>STAGING</b> · {path} · {t("strip.staging")}</span>
+      </div>
+    );
+  }
+  const unlocked = isUnlocked(c, unlocks);
+  return (
+    <div className="strip">
+      <Icon name={unlocked ? "warning" : "shield_lock"} fill />
+      <span><b>PRODUCTION</b> · {path} · {t(unlocked ? "strip.prodUnlocked" : "strip.prod")}</span>
+      <span className="sp" />
+      {unlocked
+        ? <button onClick={() => lock(c.id)}><Icon name="lock" small /> {t("strip.lock")}</button>
+        : <button disabled title="Next milestone"><Icon name="lock_open" small /> {t("strip.unlock")}</button>}
+    </div>
+  );
+}
+
+const RAIL: { id: Rail; icon: string; label: MessageKey; planned?: boolean }[] = [
+  { id: "explorer", icon: "account_tree", label: "rail.explorer" },
+  { id: "saved", icon: "bookmark", label: "rail.saved", planned: true },
+  { id: "history", icon: "history", label: "rail.history", planned: true },
+  { id: "diagram", icon: "schema", label: "rail.diagram", planned: true },
+  { id: "dashboards", icon: "dashboard", label: "rail.dashboards", planned: true },
+  { id: "insights", icon: "monitoring", label: "rail.insights", planned: true },
+];
+
+export function NavRail() {
+  const { rail, setRail } = useApp();
+  const item = (r: (typeof RAIL)[number] | { id: Rail; icon: string; label: MessageKey; planned?: boolean }) => (
+    <button key={r.id} className={`rail-item ${rail === r.id ? "on" : ""}`} onClick={() => setRail(r.id)}
+      title={r.planned ? t("rail.planned") : undefined} style={r.planned ? { opacity: 0.55 } : undefined}>
+      <span className="pill"><Icon name={r.icon} /></span>{t(r.label)}
+    </button>
+  );
+  return (
+    <nav className="rail">
+      {RAIL.map(item)}
+      <span className="grow" />
+      {item({ id: "settings", icon: "settings", label: "rail.settings", planned: true })}
+    </nav>
+  );
+}
+
+export function StatusBar() {
+  const c = useActiveConnection();
+  const { workspace, unlocks } = useApp();
+  const backend = t(isTauri() ? "status.backend.tauri" : "status.backend.mock");
+  if (!c) return <footer className="status"><span>{backend}</span></footer>;
+  const ro = isReadOnly(c, unlocks);
+  const ssh = inheritedSsh(workspace.groups, c.group);
+  return (
+    <footer className="status">
+      <span className="envs">{t(`env.${c.env}` as MessageKey)}</span>
+      <span><Icon name={ro ? "lock" : "edit"} />{ro ? "Read-only (BEGIN READ ONLY)" : t("mode.readWrite")}</span>
+      <span><Icon name="folder" />{groupPath(workspace.groups, c.group)}</span>
+      <span><Icon name="dns" />{c.host}:{c.port}{ssh ? " · SSH tunnel" : ""}</span>
+      <span><Icon name="person" />{c.user}</span>
+      <span className="sp" />
+      <span><Icon name="key" />{t("status.keychain")}</span>
+      <span>{backend}</span>
+    </footer>
+  );
+}

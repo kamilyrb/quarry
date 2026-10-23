@@ -1,0 +1,51 @@
+{
+  "app.name": "SocViewer",
+  "search.placeholder": "Search tables, queries or commands",
+  "theme.toggle": "Toggle theme",
+
+  "rail.explorer": "Explorer",
+  "rail.saved": "Saved",
+  "rail.history": "History",
+  "rail.diagram": "Diagram",
+  "rail.dashboards": "Dashboards",
+  "rail.insights": "Insights",
+  "rail.settings": "Settings",
+  "rail.planned": "Coming in a later phase",
+
+  "explorer.title": "Database Explorer",
+  "explorer.search": "Search connections…",
+  "explorer.mode.groups": "Groups",
+  "explorer.mode.env": "Environment",
+  "explorer.filter.all": "All",
+  "explorer.newGroup": "New group",
+  "explorer.newConnection": "New connection",
+  "explorer.empty": "No connections match this filter.",
+
+  "env.local": "LOCAL",
+  "env.dev": "DEV",
+  "env.staging": "STAGING",
+  "env.prod": "PROD",
+  "mode.readOnly": "READ-ONLY",
+  "mode.readWrite": "Read-write",
+  "mode.unlocked": "WRITES UNLOCKED",
+
+  "strip.prod": "Read-only connection. Writes are blocked by the app and by PostgreSQL (READ ONLY transaction).",
+  "strip.prodUnlocked": "Every write asks for confirmation and is recorded in the audit log.",
+  "strip.staging": "Risky statements (DELETE/UPDATE without WHERE, DDL) ask for confirmation.",
+  "strip.unlock": "Unlock writes…",
+  "strip.lock": "Lock now",
+
+  "main.empty.title": "Pick a connection",
+  "main.empty.body": "Select a connection in the explorer to open a console. Production connections always open read-only.",
+  "main.conn.host": "Host",
+  "main.conn.database": "Database",
+  "main.conn.user": "User",
+  "main.conn.group": "Group",
+  "main.conn.mode": "Mode",
+  "main.conn.ssh": "SSH tunnel (from group)",
+  "main.conn.next": "SQL console, schema tree and result grid land in the next milestone.",
+
+  "status.backend.tauri": "Native backend",
+  "status.backend.mock": "Mock backend (browser)",
+  "status.keychain": "Passwords: OS keychain"
+}
