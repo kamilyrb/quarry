@@ -75,6 +75,8 @@ interface AppState {
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
+  /** Drops everything the UI holds for a deleted connection (tabs, session, schema, unlock). */
+  forgetConnection(connectionId: string): void;
   openDialog(d: DialogState): void;
   closeDialog(): void;
   showSnack(icon: string, text: string): void;
@@ -131,6 +133,23 @@ export const useApp = create<AppState>((set, get) => ({
     set({ workspace, loaded: true, expanded });
   },
   setWorkspace: (workspace) => set({ workspace }),
+  forgetConnection: (connectionId) => {
+    const s = get();
+    const drop = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== connectionId));
+    const tabs = s.tabs.filter((t) => t.connectionId !== connectionId);
+    const goneTabs = new Set(s.tabs.filter((t) => t.connectionId === connectionId).map((t) => t.id));
+    const active = tabs.find((t) => t.id === s.activeTabId) ?? tabs[tabs.length - 1] ?? null;
+    set({
+      tabs,
+      runs: Object.fromEntries(Object.entries(s.runs).filter(([k]) => !goneTabs.has(k))),
+      activeTabId: active?.id ?? null,
+      activeConnectionId: s.activeConnectionId === connectionId ? active?.connectionId ?? null : s.activeConnectionId,
+      sessions: drop(s.sessions),
+      schemas: drop(s.schemas),
+      unlocks: drop(s.unlocks),
+      columns: Object.fromEntries(Object.entries(s.columns).filter(([k]) => !k.startsWith(`${connectionId}:`))),
+    });
+  },
   openDialog: (dialog) => set({ dialog }),
   closeDialog: () => set({ dialog: null }),
   showSnack: (icon, text) => set({ snack: { icon, text, seq: (get().snack?.seq ?? 0) + 1 } }),
@@ -206,6 +225,8 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (e) {
       next = { status: "error", error: e as ApiError };
     }
+    // The connection may have been deleted meanwhile.
+    if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     // Columns can be stale after a refresh too.
     const columns = force
       ? Object.fromEntries(Object.entries(get().columns).filter(([k]) => !k.startsWith(`${connectionId}:`)))
@@ -223,6 +244,7 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (e) {
       next = { status: "error", error: e as ApiError };
     }
+    if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     set({ columns: { ...get().columns, [key]: next } });
   },
   updateRun: (tabId, patch, line) => {

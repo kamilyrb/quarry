@@ -51,6 +51,11 @@ impl Connection {
         self.env.read_only_by_default() || self.read_only
     }
 
+    /// Prod or read-only: changes and deletion need the name typed (ADR-0011, ADR-0017).
+    pub fn is_protected(&self) -> bool {
+        self.env == Environment::Prod || self.opens_read_only()
+    }
+
     /// Same server, role and database: the stored password belongs to `other` too.
     pub fn same_target(&self, other: &Connection) -> bool {
         self.host == other.host
@@ -65,7 +70,7 @@ impl Connection {
     pub fn needs_confirmation_to_change_to(&self, next: &Connection) -> bool {
         let lowers = (self.env == Environment::Prod && next.env != Environment::Prod)
             || (self.opens_read_only() && !next.opens_read_only());
-        let protected = self.env == Environment::Prod || self.opens_read_only();
+        let protected = self.is_protected();
         let identity_changed = self.name != next.name || !self.same_target(next);
         lowers || (protected && identity_changed)
     }

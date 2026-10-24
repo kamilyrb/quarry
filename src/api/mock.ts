@@ -135,6 +135,23 @@ export function createMockApi(initial: Workspace = sample): Api {
       }
       return save(connection);
     },
+    async deleteConnection(connectionId, confirmation) {
+      const c = ws.connections.find((x) => x.id === connectionId) ?? fail({ code: "invalid", message: `unknown connection ${connectionId}` });
+      if (opensReadOnly(c) && confirmation !== c.name) {
+        fail({ code: "confirmation_required", message: `deleting '${c.name}' needs a typed confirmation of its name` });
+      }
+      sessions.delete(connectionId);
+      unlocks.delete(connectionId);
+      ws = { ...ws, connections: ws.connections.filter((x) => x.id !== connectionId) };
+      return structuredClone(ws);
+    },
+    async deleteGroup(groupId) {
+      if (ws.groups.some((g) => g.parent === groupId) || ws.connections.some((c) => c.group === groupId)) {
+        fail({ code: "invalid", message: "only empty groups can be deleted; move or delete its connections and subgroups first" });
+      }
+      ws = { ...ws, groups: ws.groups.filter((g) => g.id !== groupId) };
+      return structuredClone(ws);
+    },
     async setPassword() {},
     async testConnection(connection) {
       if (!connection.host.trim()) fail({ code: "db", message: "could not resolve host" });

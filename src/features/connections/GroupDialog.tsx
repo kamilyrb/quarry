@@ -21,6 +21,20 @@ export function GroupDialog({ id, parent }: { id: string | null; parent: string 
   const allowed = new Set(allowedParents(workspace.groups, id).map((g) => g.id));
   const direct = id ? workspace.connections.filter((c) => c.group === id).length : 0;
 
+  const empty = !!existing && !workspace.groups.some((g) => g.parent === id) && !workspace.connections.some((c) => c.group === id);
+  const removeGroup = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      setWorkspace(await api.deleteGroup(existing!.id));
+      closeDialog();
+      showSnack("delete", t("delete.group.done", { name: existing!.name }));
+    } catch (e) {
+      setError((e as ApiError).message ?? String(e));
+      setSaving(false);
+    }
+  };
+
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -43,6 +57,12 @@ export function GroupDialog({ id, parent }: { id: string | null; parent: string 
       title={t(existing ? "group.title.edit" : "group.title.new")}
       onClose={closeDialog}
       actions={<>
+        {existing && (
+          <button className="btn" style={{ color: "var(--error)", marginRight: "auto" }} disabled={!empty || saving}
+            title={empty ? undefined : t("delete.group.notEmpty")} onClick={removeGroup}>
+            <Icon name="delete" small />{t("delete.group.button")}
+          </button>
+        )}
         <button className="btn" onClick={closeDialog}>{t("common.cancel")}</button>
         <button className="btn filled" disabled={!name.trim() || saving} onClick={save}>{t("common.save")}</button>
       </>}

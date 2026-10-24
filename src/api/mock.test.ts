@@ -43,4 +43,15 @@ describe("mock backend", () => {
     const prodEu = ws.connections.find((c) => c.id === "prod-eu")!;
     await expect(api.upsertConnection({ ...prodEu, host: "elsewhere" }, null)).rejects.toMatchObject({ code: "confirmation_required" });
   });
+
+  it("deletes connections (prod needs the name) and only empty groups", async () => {
+    const api = createMockApi();
+    await expect(api.deleteConnection("prod", null)).rejects.toMatchObject({ code: "confirmation_required" });
+    const ws = await api.deleteConnection("prod", "prod");
+    expect(ws.connections.some((c) => c.id === "prod")).toBe(false);
+    await api.deleteConnection("dev", null);
+    await expect(api.deleteGroup("platform")).rejects.toMatchObject({ code: "invalid" });
+    await api.deleteConnection("local", null);
+    expect((await api.deleteGroup("personal")).groups.some((g) => g.id === "personal")).toBe(false);
+  });
 });

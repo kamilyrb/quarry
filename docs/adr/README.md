@@ -20,3 +20,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0014 | [Şema ağacı ve katalog sorguları](0014-sema-agaci.md)                                     | Kabul edildi  | 2026-10-24 |
 | 0015 | [Satır limiti, "daha fazla getir" ve grid etkileşimi](0015-satir-limiti-ve-grid-etkilesimi.md) | Kabul edildi  | 2026-10-24 |
 | 0016 | [Prod'da write unlock ve audit log](0016-write-unlock.md)                                  | Kabul edildi  | 2026-10-24 |
+| 0017 | [Bağlantı ve grup silme](0017-baglanti-ve-grup-silme.md)                                   | Kabul edildi  | 2026-10-24 |

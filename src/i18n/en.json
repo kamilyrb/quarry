@@ -200,5 +200,15 @@
   "console.done.prodCommitted": "Committed in its own transaction and recorded in the audit log.",
   "status.readOnly": "Read-only (BEGIN READ ONLY)",
   "status.unlocked": "Writes unlocked: each write confirmed and audited",
-  "console.error.commit_unknown": "Connection lost during COMMIT: check whether the change was applied before running it again"
+  "console.error.commit_unknown": "Connection lost during COMMIT: check whether the change was applied before running it again",
+  "delete.conn.button": "Delete",
+  "delete.conn.title": "Delete connection",
+  "delete.conn.submit": "Delete connection",
+  "delete.conn.password": "Its password is removed from the OS keychain.",
+  "delete.conn.tabs": "{count} open console tab(s) close; unsaved SQL in them is lost.",
+  "delete.conn.audit": "The audit log is kept.",
+  "delete.conn.done": "Connection '{name}' deleted",
+  "delete.group.button": "Delete group",
+  "delete.group.notEmpty": "Only empty groups can be deleted. Move or delete its connections and subgroups first.",
+  "delete.group.done": "Group '{name}' deleted"
 }

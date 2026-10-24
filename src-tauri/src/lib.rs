@@ -29,6 +29,8 @@ pub fn run() {
             commands::upsert_group,
             commands::upsert_connection,
             commands::confirm_connection_change,
+            commands::delete_connection,
+            commands::delete_group,
             commands::set_password,
             commands::test_connection,
             commands::connect,

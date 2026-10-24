@@ -33,13 +33,14 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
   durumu, süre dolunca kendiliğinden kapanır, "Lock now"), açıkken her yazma ad yazılarak onaylanır ve kendi
   `READ WRITE` transaction'ında çalışır, `BEGIN`/`COMMIT`/`SET` yine engelli, okumalar read-only kalır. Yerel JSONL
   audit log (`~/Library/Application Support/io.socradar.socviewer/audit.log`), fail closed.
-- Testler: 77 Rust (34'ü gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 38 frontend.
+- **Bağlantı / grup silme** (ADR-0017): prod / read-only bağlantı ad yazılarak silinir; oturum kapanır
+  (unlock açıksa audit'e `lock`), keychain kaydı silinir, sekmeler kapanır. Sadece boş gruplar silinir.
+- Testler: 80 Rust (34'ü gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+  yoksa atlanır) + 39 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Bağlantı / grup silme (prod bağlantısı silmek onay ister; keychain kaydı da silinmeli).
-2. Audit log görüntüleyici; sorgu geçmişi (yerel).
-3. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+1. Audit log görüntüleyici; sorgu geçmişi (yerel).
+2. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
 
 Not: Native uygulama gerçek PostgreSQL ile uçtan uca denendi (2026-10-24): bağlantı, keychain, read-only transaction,
 1000 satır sınırı, engellenen DELETE/SET, sunucu hatası. Tasarım sadeleştirme keşifleri

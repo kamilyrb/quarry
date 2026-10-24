@@ -65,6 +65,55 @@ pub async fn confirm_connection_change(
     Ok(ws)
 }
 
+/// Deletes a connection: removes it from the workspace, then closes its session (recording the end of
+/// an unlock right away) and removes its keychain password. Protected connections need `confirmation` =
+/// their name.
+#[tauri::command]
+pub async fn delete_connection(
+    store: State<'_, WorkspaceStore>,
+    secrets: State<'_, Secrets>,
+    sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
+    connection_id: String,
+    confirmation: Option<String>,
+) -> AppResult<Workspace> {
+    remove_connection(
+        &store,
+        &**secrets,
+        &sessions,
+        &connection_id,
+        confirmation.as_deref(),
+        |closed| record_end_of_unlock(&audit, closed),
+    )
+    .await
+}
+
+async fn remove_connection(
+    store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
+    sessions: &Sessions,
+    id: &str,
+    confirmation: Option<&str>,
+    on_closed: impl FnOnce(Option<Arc<Session>>),
+) -> AppResult<Workspace> {
+    // The store checks the typed name; a refusal touches nothing else.
+    let (ws, _) = store.delete_connection(id, confirmation)?;
+    // Deleted first, then closed: a connect racing this one can no longer find the connection, and the
+    // generation bump stops one already in flight.
+    on_closed(sessions.close(id).await);
+    // No orphaned password. The connection is already gone, so a keychain failure (e.g. a denied prompt)
+    // does not undo the deletion; the entry stays under a random id nothing will reuse.
+    if let Err(e) = secrets.delete(id) {
+        eprintln!("socviewer: could not remove the password of a deleted connection: {e}");
+    }
+    Ok(ws)
+}
+
+#[tauri::command]
+pub fn delete_group(store: State<'_, WorkspaceStore>, group_id: String) -> AppResult<Workspace> {
+    store.delete_group(&group_id)
+}
+
 /// A session that ends while unlocked (edit, disconnect, replacement) gets its `lock` audit entry.
 fn record_end_of_unlock(audit: &AuditLog, closed: Option<Arc<Session>>) {
     if let Some(s) = closed
@@ -317,6 +366,7 @@ mod tests {
     struct MemorySecrets {
         map: Mutex<HashMap<String, String>>,
         fail_set: bool,
+        fail_delete: bool,
     }
 
     impl SecretStore for MemorySecrets {
@@ -331,6 +381,9 @@ mod tests {
             Ok(())
         }
         fn delete(&self, id: &str) -> AppResult<()> {
+            if self.fail_delete {
+                return Err(AppError::Keychain("denied".into()));
+            }
             self.map.lock().unwrap().remove(id);
             Ok(())
         }
@@ -369,6 +422,78 @@ mod tests {
     fn rand_suffix() -> u64 {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn deleting_removes_the_password_and_needs_the_name_for_prod() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw".into()),
+        )
+        .await
+        .unwrap();
+        let err = remove_connection(&store, &secrets, &sessions, "p", None, |_| {}).await;
+        assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
+        assert!(
+            remove_connection(&store, &secrets, &sessions, "p", Some("wrong"), |_| {})
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            secrets.get("p").unwrap().as_deref(),
+            Some("pw"),
+            "a refused delete touches nothing"
+        );
+        remove_connection(&store, &secrets, &sessions, "p", Some("payments"), |_| {})
+            .await
+            .unwrap();
+        assert!(store.connection("p").is_err());
+        assert_eq!(secrets.get("p").unwrap(), None);
+        // Unprotected connections delete without a confirmation.
+        let dev = Connection {
+            id: "d".into(),
+            name: "dev".into(),
+            env: Environment::Dev,
+            ..prod
+        };
+        save_connection(&store, &secrets, &sessions, dev, None, None)
+            .await
+            .unwrap();
+        remove_connection(&store, &secrets, &sessions, "d", None, |_| {})
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_keychain_failure_does_not_undo_a_delete() {
+        let (store, dir, prod) = setup();
+        let ok = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(&store, &ok, &sessions, prod, None, Some("pw".into()))
+            .await
+            .unwrap();
+        let denied = MemorySecrets {
+            map: Mutex::new(HashMap::new()),
+            fail_set: true,
+            fail_delete: true,
+        };
+        let mut closed_called = false;
+        remove_connection(&store, &denied, &sessions, "p", Some("payments"), |_| {
+            closed_called = true
+        })
+        .await
+        .unwrap();
+        assert!(closed_called, "the end of a session is always reported");
+        assert!(store.connection("p").is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
@@ -461,6 +586,7 @@ mod tests {
         let locked = MemorySecrets {
             map: Mutex::new(ok.map.lock().unwrap().clone()),
             fail_set: true,
+            fail_delete: false,
         };
         let moved = Connection {
             host: "b.example".into(),

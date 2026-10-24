@@ -9,6 +9,7 @@ import { t, type MessageKey } from "../../i18n";
 import { groupTree, opensReadOnly, protectedChanges, suggestedEnv, type ProtectedChange } from "../../safety/connection";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
+import { DeleteConnection } from "./DeleteConnection";
 
 const ENV_ORDER: Environment[] = [...ENVIRONMENTS].reverse(); // local → prod, as in the mockup
 const READ_ONLY_ROLE_SQL = `CREATE ROLE socviewer_ro LOGIN PASSWORD '...';
@@ -47,6 +48,7 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   /** Set when the save needs the typed confirmation step. */
   const [confirm, setConfirm] = useState<{ conn: Connection; changes: ProtectedChange[]; password: string | null } | null>(null);
 
@@ -144,6 +146,7 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     }
   };
 
+  if (deleting && existing) return <DeleteConnection connection={existing} onCancel={() => setDeleting(false)} />;
   if (confirm && existing) {
     return <ConfirmChange existing={existing} changes={confirm.changes} saving={saving} error={error}
       onCancel={() => { setConfirm(null); setError(null); }} onConfirm={(typed) => persist(confirm.conn, typed, confirm.password)} />;
@@ -156,6 +159,11 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
       title={t(existing ? "conn.title.edit" : "conn.title.new")}
       onClose={closeDialog}
       actions={<>
+        {existing && (
+          <button className="btn" style={{ color: "var(--error)" }} onClick={() => setDeleting(true)}>
+            <Icon name="delete" small />{t("delete.conn.button")}
+          </button>
+        )}
         <button className="btn outlined" style={{ marginRight: "auto" }} disabled={missing.length > 0 || test.kind === "running"} onClick={runTest}>
           <Icon name="network_check" small />{t(test.kind === "running" ? "conn.test.running" : "conn.test")}
         </button>

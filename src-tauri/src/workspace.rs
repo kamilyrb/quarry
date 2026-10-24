@@ -89,6 +89,50 @@ impl WorkspaceStore {
         Ok(ws)
     }
 
+    /// Removes a connection. Prod and read-only connections need `confirmation` equal to their name,
+    /// like other protected changes. Returns the workspace and the removed connection.
+    pub fn delete_connection(
+        &self,
+        id: &str,
+        confirmation: Option<&str>,
+    ) -> AppResult<(Workspace, Connection)> {
+        let mut ws = self.load()?;
+        let i = ws
+            .connections
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| AppError::Invalid(format!("unknown connection {id}")))?;
+        let conn = &ws.connections[i];
+        if conn.is_protected() && confirmation != Some(conn.name.as_str()) {
+            return Err(AppError::ConfirmationRequired(format!(
+                "deleting '{}' needs a typed confirmation of its name",
+                conn.name
+            )));
+        }
+        let removed = ws.connections.remove(i);
+        self.save(&ws)?;
+        Ok((ws, removed))
+    }
+
+    /// Removes an empty group. A group with subgroups or connections is refused, so deleting a group
+    /// can never take connections (and their prod safety) with it.
+    pub fn delete_group(&self, id: &str) -> AppResult<Workspace> {
+        let mut ws = self.load()?;
+        if !ws.groups.iter().any(|g| g.id == id) {
+            return Err(AppError::Invalid(format!("unknown group {id}")));
+        }
+        if ws.groups.iter().any(|g| g.parent.as_deref() == Some(id))
+            || ws.connections.iter().any(|c| c.group == id)
+        {
+            return Err(AppError::Invalid(
+                "only empty groups can be deleted; move or delete its connections and subgroups first".into(),
+            ));
+        }
+        ws.groups.retain(|g| g.id != id);
+        self.save(&ws)?;
+        Ok(ws)
+    }
+
     pub fn connection(&self, id: &str) -> AppResult<Connection> {
         self.load()?
             .connections
@@ -319,6 +363,22 @@ mod tests {
                 })
                 .is_err()
         );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn only_empty_groups_can_be_deleted() {
+        let (store, dir) = temp_store();
+        store.upsert_group(group("a", None)).unwrap();
+        store.upsert_group(group("b", Some("a"))).unwrap();
+        store.upsert_connection(conn("c", "b")).unwrap();
+        assert!(store.delete_group("a").is_err(), "has a subgroup");
+        assert!(store.delete_group("b").is_err(), "has a connection");
+        store.delete_connection("c", None).unwrap();
+        store.delete_group("b").unwrap();
+        store.delete_group("a").unwrap();
+        assert!(store.load().unwrap().groups.is_empty());
+        assert!(store.delete_group("a").is_err(), "unknown");
         fs::remove_dir_all(dir).ok();
     }
 

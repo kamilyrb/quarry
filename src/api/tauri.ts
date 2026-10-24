@@ -7,6 +7,8 @@ export const tauriApi: Api = {
   upsertConnection: (connection, password) => invoke("upsert_connection", { connection, password }),
   confirmConnectionChange: (connection, confirmation, password) =>
     invoke("confirm_connection_change", { connection, confirmation, password }),
+  deleteConnection: (connectionId, confirmation) => invoke("delete_connection", { connectionId, confirmation }),
+  deleteGroup: (groupId) => invoke("delete_group", { groupId }),
   setPassword: (connectionId, password) => invoke("set_password", { connectionId, password }),
   testConnection: (connection, password) => invoke("test_connection", { connection, password }),
   connect: (connectionId) => invoke("connect", { connectionId }),

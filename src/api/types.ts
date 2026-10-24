@@ -165,6 +165,10 @@ export interface Api {
   upsertConnection(connection: Connection, password: string | null): Promise<Workspace>;
   /** The only way to make those changes; `confirmation` must be the connection's current name. */
   confirmConnectionChange(connection: Connection, confirmation: string, password: string | null): Promise<Workspace>;
+  /** Also closes its session and removes its keychain password. Prod / read-only need `confirmation` = name. */
+  deleteConnection(connectionId: string, confirmation: string | null): Promise<Workspace>;
+  /** Only empty groups (no subgroups, no connections). */
+  deleteGroup(groupId: string): Promise<Workspace>;
   /** Stores the password in the OS keychain; `null` removes it. */
   setPassword(connectionId: string, password: string | null): Promise<void>;
   /** Connects with unsaved settings and disconnects. `null` reuses the stored password if the target is unchanged. */
