@@ -31,3 +31,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0025 | [Sonuç setini dışa aktarma (export)](0025-sonuc-export.md)                                   | Kabul edildi  | 2026-10-24 |
 | 0026 | [Sonuç grid'inde düzenleme](0026-grid-duzenleme.md)                                      | Kabul edildi  | 2026-10-24 |
 | 0027 | [Sonuçlarda sayfalama ve tüm satırları export](0027-sayfalama-ve-tam-export.md)              | Kabul edildi  | 2026-10-24 |
+| 0028 | [SSH tüneli (grup bastion'ı)](0028-ssh-tuneli.md)                                         | Kabul edildi  | 2026-10-24 |

@@ -1585,6 +1585,115 @@ async fn pages_and_full_exports_re_run_reads_safely() {
         .unwrap();
 }
 
+/// The tunnel end to end, with a stand-in for `ssh` that forwards `-L` locally (no sshd here).
+#[tokio::test]
+async fn connects_through_an_ssh_tunnel_and_reports_its_failures() {
+    let Some((conn, password)) = target() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("socviewer-ssh-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("ssh");
+    std::fs::write(
+        &fake,
+        r#"#!/usr/bin/env python3
+import asyncio, sys
+args = sys.argv[1:]
+if "StrictHostKeyChecking=yes" not in args or "BatchMode=yes" not in args:
+    print("missing safety options", file=sys.stderr); sys.exit(2)
+dest = args[-1]
+if dest == "badkey":
+    print("Host key verification failed.", file=sys.stderr); sys.exit(255)
+host, port = args[args.index("-W") + 1].rsplit(":", 1)
+if "-L" in args:
+    print("no local port may be opened", file=sys.stderr); sys.exit(2)
+async def main():
+    loop = asyncio.get_running_loop()
+    await asyncio.sleep(0.3)  # "authenticating"
+    reader, writer = await asyncio.open_connection(host.strip("[]"), int(port))
+    stdin = asyncio.StreamReader()
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdin), sys.stdin.buffer)
+    out_t, out_p = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, sys.stdout.buffer)
+    stdout = asyncio.StreamWriter(out_t, out_p, None, loop)
+    async def pipe(r, w):
+        while data := await r.read(65536):
+            w.write(data); await w.drain()
+        w.close()
+    await asyncio.gather(pipe(stdin, writer), pipe(reader, stdout), return_exceptions=True)
+asyncio.run(main())
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    *crate::tunnel::SSH_PROGRAM.lock().unwrap() = Some(fake);
+
+    let s = Session::connect_via(&conn, Some(&password), Some("kamil@bastion"))
+        .await
+        .unwrap();
+    let info = s.info("c");
+    assert_eq!(info.tunnel.as_deref(), Some("kamil@bastion"));
+    assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+    // The metadata connection and a cancel request each take their own ssh stream.
+    assert!(!s.schema_tree().await.unwrap().schemas.is_empty());
+    let sleeping = {
+        let s = &s;
+        async move { s.execute("SELECT pg_sleep(30)").await }
+    };
+    let cancelling = async {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        s.cancel().await
+    };
+    let (slept, cancelled) = tokio::join!(sleeping, cancelling);
+    cancelled.unwrap();
+    assert_eq!(
+        sqlstate(slept.unwrap_err()),
+        "57014",
+        "cancelled through the tunnel"
+    );
+
+    // An unknown host key is never accepted, and the message says what to do.
+    let err = Session::connect_via(&conn, Some(&password), Some("badkey"))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(err, AppError::Tunnel(ref m) if m.contains("host key")),
+        "{err}"
+    );
+    // Option-like bastion names never reach the command line.
+    assert!(
+        Session::connect_via(&conn, Some(&password), Some("-oProxyCommand=x"))
+            .await
+            .is_err()
+    );
+
+    *crate::tunnel::SSH_PROGRAM.lock().unwrap() = None;
+    // Closing the session ends every ssh it started (no process left with an open route to prod).
+    let running = |dir: &std::path::Path| {
+        std::process::Command::new("pgrep")
+            .args(["-f", &dir.join("ssh").display().to_string()])
+            .output()
+            .map(|o| !o.stdout.is_empty())
+            .unwrap_or(false)
+    };
+    assert!(running(&dir), "the session's ssh processes are up");
+    drop(s);
+    let mut gone = false;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        if !running(&dir) {
+            gone = true;
+            break;
+        }
+    }
+    assert!(gone, "ssh processes outlived the session");
+    std::fs::remove_dir_all(dir).ok();
+}
+
 #[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {

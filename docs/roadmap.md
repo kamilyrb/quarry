@@ -57,12 +57,16 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **Sayfalama ve tam export** (ADR-0027): SELECT sonuçları ilk / önceki / sonraki sayfa (OFFSET/LIMIT ile yeniden
   çalıştırma); export'ta "All rows" CSV / TSV (COPY akışı) ve JSON'u doğrudan dosyaya yazar. Her yeniden çalıştırma
   read-write oturumda da READ ONLY transaction + volatile kontrolüyle.
-- Testler: **114 Rust** (42'si gerçek PostgreSQL ister, yoksa atlanır) + **84 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0027). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **SSH tüneli** (ADR-0028): grubun bastion'ı üzerinden, sistem `ssh` ile bağlantı başına `ssh -W` (yerel port
+  yok); BatchMode, StrictHostKeyChecking=yes, agent/X11 yönlendirmesi kapalı; tünelde de TLS zorunlu. Durum çubuğu
+  sadece gerçekten tünelden geçen oturumda "via SSH" der. Gerçek bir bastion'la denenmedi (testler sahte ssh ile).
+- Testler: **117 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **84 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0028). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini, export (native "Kaydet"
-   dialogu dahil) ve grid düzenleme native uygulamada denenmedi (Health denendi).
+   dialogu dahil), grid düzenleme, sayfalama ve SSH tüneli native uygulamada denenmedi (Health denendi). SSH tüneli
+   gerçek bir bastion'la denenmeli.
 2. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
@@ -106,7 +110,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular ✅ | 🟢 | Lokal SQLite (ADR-0018, ADR-0022) |
 | Komut paleti (⌘K) ✅ | 🟢 | ADR-0023 |
 | Export: CSV, JSON, SQL INSERT, Markdown ✅, XLSX | 🟢 | ADR-0025; XLSX ve sunucu tarafı tam export sonra |
-| SSH tüneli, SSL | 🟡 | `russh` |
+| SSH tüneli ✅, SSL (özel CA) | 🟡 | ADR-0028: sistem `ssh -W`; özel CA / client sertifikası henüz yok |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |
 | Tahmini etkilenecek satır sayısı ✅ | 🟡 | ADR-0024; EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |

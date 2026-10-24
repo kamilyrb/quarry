@@ -59,7 +59,7 @@
   "group.shared": "Shared settings",
   "group.ssh": "SSH tunnel (inherited)",
   "group.ssh.placeholder": "bastion host, optional",
-  "group.ssh.help": "Stored for connections in this group; SSH tunnels are used once phase 2 lands.",
+  "group.ssh.help": "Connections in this group (and its subgroups) connect through this bastion with your system ssh: ~/.ssh/config, ssh-agent and known_hosts apply. Use an alias, host, user@host or user@host:port. The host key must already be known.",
   "group.inherits": "{count} connection(s) directly in this group inherit these settings.",
   "group.saved.created": "Group created",
   "group.saved.updated": "Group updated",
@@ -83,7 +83,7 @@
   "conn.readOnly": "Read-only connection",
   "conn.readOnly.help": "Enforced by the app and by a PostgreSQL READ ONLY transaction.",
   "conn.readOnly.prodLocked": "Production connections are always read-only.",
-  "conn.tls": "Hosts other than localhost need TLS with a verified certificate. Custom CAs and SSH tunnels arrive in phase 2.",
+  "conn.tls": "Hosts other than localhost need TLS with a verified certificate, also through an SSH tunnel (SSH only encrypts as far as the bastion).",
   "conn.role.title": "Safest option:",
   "conn.role.body": "use a database role that only has SELECT on production. It is the only protection against user functions with hidden side effects.",
   "conn.role.show": "Show the SQL to create one",
@@ -466,5 +466,9 @@
   "export.savedAll": "Saved every row ({size} MB) to {path}.",
   "export.exporting": "Exporting…",
   "export.stop": "Stop",
-  "page.orderNote": "Each page runs the query again. Without ORDER BY, rows can repeat or be skipped between pages."
+  "page.orderNote": "Each page runs the query again. Without ORDER BY, rows can repeat or be skipped between pages.",
+  "status.viaTunnel": "via SSH {bastion}",
+  "status.tunnelNext": "SSH {bastion} on next connect",
+  "status.tunnelHelp": "Connected through an SSH tunnel to {bastion}; TLS to the database is still required and verified.",
+  "console.error.tunnel": "SSH tunnel failed"
 }

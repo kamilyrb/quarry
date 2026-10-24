@@ -28,6 +28,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use tokio_postgres::tls::MakeTlsConnect;
+
 use futures_util::{StreamExt, pin_mut};
 use postgres_native_tls::MakeTlsConnector;
 use serde::Serialize;
@@ -139,6 +141,8 @@ pub struct SessionInfo {
     pub warnings: Vec<SessionWarning>,
     /// RFC 3339 end of the current write unlock (prod only, ADR-0016); `None` when locked.
     pub unlocked_until: Option<String>,
+    /// The SSH bastion this session goes through (ADR-0028), `None` for a direct connection.
+    pub tunnel: Option<String>,
 }
 
 /// Durations a production write unlock may have (ADR-0016).
@@ -229,6 +233,9 @@ pub struct Session {
     database: String,
     unlock: std::sync::Mutex<Option<Unlock>>,
     unlock_seq: AtomicU64,
+    /// The bastion this session's connections go through (ADR-0028): each one runs its own
+    /// `ssh -W`, which ends with it.
+    route: Option<crate::tunnel::SshRoute>,
 }
 
 async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
@@ -252,18 +259,82 @@ async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
     })
 }
 
+/// Directly, or over one `ssh -W` stream through the bastion (ADR-0028). A failure before the
+/// server answered is reported with what ssh said (host key, authentication, unreachable).
+async fn open_via(
+    cfg: &Config,
+    tls: &Tls,
+    route: Option<&crate::tunnel::SshRoute>,
+    host: &str,
+) -> AppResult<Client> {
+    let Some(route) = route else {
+        return open_client(cfg, tls).await;
+    };
+    let stream = route.open()?;
+    let messages = stream.messages();
+    let connected = match tls {
+        Tls::None => cfg.connect_raw(stream, NoTls).await.map(|(c, conn)| {
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            c
+        }),
+        Tls::Native(make) => {
+            let tls = MakeTlsConnect::<crate::tunnel::SshStream>::make_tls_connect(
+                &mut make.clone(),
+                host,
+            )
+            .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?;
+            cfg.connect_raw(stream, tls).await.map(|(c, conn)| {
+                tokio::spawn(async move {
+                    let _ = conn.await;
+                });
+                c
+            })
+        }
+    };
+    match connected {
+        Ok(c) => Ok(c),
+        Err(e) if e.as_db_error().is_some() => Err(e.into()),
+        Err(e) => {
+            // Give ssh a moment to write why it stopped.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Err(AppError::Tunnel(
+                crate::tunnel::describe(&messages).unwrap_or_else(|| e.to_string()),
+            ))
+        }
+    }
+}
+
 fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 impl Session {
+    /// A direct connection (tests; the app always goes through `connect_via`).
+    #[cfg(test)]
     pub async fn connect(conn: &Connection, password: Option<&str>) -> AppResult<Session> {
+        Self::connect_via(conn, password, None).await
+    }
+
+    /// `ssh`: the bastion to tunnel through (the group's, ADR-0028), or a direct connection.
+    pub async fn connect_via(
+        conn: &Connection,
+        password: Option<&str>,
+        ssh: Option<&str>,
+    ) -> AppResult<Session> {
         let mode = if conn.opens_read_only() {
             Mode::ReadOnly
         } else {
             Mode::ReadWrite
         };
+        // Through a tunnel the connection runs over `ssh -W` (no local port); `host` stays the
+        // database's own name, which TLS verifies the certificate against. SSH only encrypts as far
+        // as the bastion, so TLS stays required (ADR-0028).
+        let route = ssh
+            .map(|target| crate::tunnel::SshRoute::new(target, &conn.host, conn.port))
+            .transpose()?;
         let mut cfg = Config::new();
         cfg.host(&conn.host)
             .port(conn.port)
@@ -275,8 +346,8 @@ impl Session {
             cfg.password(pw);
         }
 
-        // Anything off this machine needs TLS with a verified certificate (ADR-0011). Custom CAs and
-        // SSH tunnels arrive in phase 2.
+        // Anything off the database's own machine needs TLS with a verified certificate (ADR-0011),
+        // tunnelled or not; `localhost` behind a tunnel is the bastion itself.
         let tls = if is_loopback(&conn.host) {
             Tls::None
         } else {
@@ -285,7 +356,7 @@ impl Session {
                 .map(|c| Tls::Native(MakeTlsConnector::new(c)))
                 .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?
         };
-        let mut client = open_client(&cfg, &tls).await?;
+        let mut client = open_via(&cfg, &tls, route.as_ref(), &conn.host).await?;
         let mut meta_config = cfg.clone();
         meta_config.application_name("SocViewer (schema)");
 
@@ -314,6 +385,7 @@ impl Session {
             database: conn.database.clone(),
             unlock: std::sync::Mutex::new(None),
             unlock_seq: AtomicU64::new(0),
+            route,
         })
     }
 
@@ -327,6 +399,7 @@ impl Session {
             unlocked_until: self
                 .unlocked_until()
                 .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            tunnel: self.route.as_ref().map(|r| r.target.clone()),
         }
     }
 
@@ -407,7 +480,13 @@ impl Session {
 
     /// A fresh main connection with the session's normal setup.
     async fn reopen(&self) -> AppResult<Client> {
-        let client = open_client(&self.config, &self.tls).await?;
+        let client = open_via(
+            &self.config,
+            &self.tls,
+            self.route.as_ref(),
+            &self.conn.host,
+        )
+        .await?;
         client.batch_execute(&session_setup(self.mode)).await?;
         *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = client.cancel_token();
         Ok(client)
@@ -660,7 +739,13 @@ impl Session {
     }
 
     async fn open_meta(&self) -> AppResult<Client> {
-        let client = open_client(&self.meta_config, &self.tls).await?;
+        let client = open_via(
+            &self.meta_config,
+            &self.tls,
+            self.route.as_ref(),
+            &self.conn.host,
+        )
+        .await?;
         client
             .batch_execute(&format!(
                 "SET default_transaction_read_only = on; SET standard_conforming_strings = on; \
@@ -693,9 +778,19 @@ impl Session {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        match &self.tls {
-            Tls::None => token.cancel_query(NoTls).await?,
-            Tls::Native(c) => token.cancel_query(c.clone()).await?,
+        // Through a tunnel the cancel request takes its own ssh stream too.
+        match (&self.route, &self.tls) {
+            (None, Tls::None) => token.cancel_query(NoTls).await?,
+            (None, Tls::Native(c)) => token.cancel_query(c.clone()).await?,
+            (Some(route), Tls::None) => token.cancel_query_raw(route.open()?, NoTls).await?,
+            (Some(route), Tls::Native(c)) => {
+                let tls = MakeTlsConnect::<crate::tunnel::SshStream>::make_tls_connect(
+                    &mut c.clone(),
+                    &self.conn.host,
+                )
+                .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?;
+                token.cancel_query_raw(route.open()?, tls).await?
+            }
         }
         Ok(())
     }

@@ -211,7 +211,8 @@ pub async fn connect(
     let generation = sessions.generation(&connection_id).await;
     let conn = store.connection(&connection_id)?;
     let password = secrets.get(&connection_id)?;
-    let session = match Session::connect(&conn, password.as_deref()).await {
+    let ssh = store.inherited_ssh(&conn.group)?;
+    let session = match Session::connect_via(&conn, password.as_deref(), ssh.as_deref()).await {
         Ok(s) => s,
         Err(e) => {
             // Rejected credentials: the cached copy may be stale (changed in Keychain Access, rotated).
@@ -601,7 +602,8 @@ pub async fn test_connection(
             _ => None,
         },
     };
-    let session = Session::connect(&connection, password.as_deref()).await?;
+    let ssh = store.inherited_ssh(&connection.group)?;
+    let session = Session::connect_via(&connection, password.as_deref(), ssh.as_deref()).await?;
     Ok(session.info(&connection.id))
 }
 

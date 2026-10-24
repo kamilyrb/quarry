@@ -16,6 +16,9 @@ pub enum AppError {
     /// The audit log could not be written, so the action was not performed (ADR-0016).
     #[error("audit log unavailable: {0}")]
     Audit(String),
+    /// The SSH tunnel through the group's bastion could not be opened or broke (ADR-0028).
+    #[error("SSH tunnel: {0}")]
+    Tunnel(String),
     /// The local query history could not be read or written (ADR-0018).
     #[error("query history unavailable: {0}")]
     History(String),
@@ -60,6 +63,7 @@ impl AppError {
             AppError::Keychain(_) => "keychain",
             AppError::Audit(_) => "audit",
             AppError::History(_) => "history",
+            AppError::Tunnel(_) => "tunnel",
             AppError::CommitUnknown(_) => "commit_unknown",
             AppError::NotConnected => "not_connected",
             AppError::ReadOnly(_) => "read_only_violation",

@@ -1,5 +1,6 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
+import { inheritedSsh } from "../safety/environment";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
 import type { Api, ApiError, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
@@ -116,7 +117,8 @@ export function createMockApi(initial: Workspace = sample): Api {
     return until && until > Date.now() ? new Date(until).toISOString() : null;
   };
   const info = (connectionId: string, c: Connection, mode: SessionMode) =>
-    ({ connectionId, mode, serverVersion: "16.4 (mock)", encrypted: c.host !== "localhost", warnings: [], unlockedUntil: unlockedUntil(connectionId) });
+    ({ connectionId, mode, serverVersion: "16.4 (mock)", encrypted: c.host !== "localhost", warnings: [], unlockedUntil: unlockedUntil(connectionId),
+      tunnel: inheritedSsh(ws.groups, c.group) });
   const save = (connection: Connection) => {
     const taken = ws.connections.some((c) => c.id !== connection.id && c.name.trim().toLowerCase() === connection.name.trim().toLowerCase());
     if (!connection.name.trim()) fail({ code: "invalid", message: "connection has no name" });

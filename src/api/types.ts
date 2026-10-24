@@ -61,6 +61,8 @@ export interface SessionInfo {
   warnings: SessionWarning[];
   /** RFC 3339 end of the current production write unlock (ADR-0016), or null. */
   unlockedUntil: string | null;
+  /** The SSH bastion this session goes through (ADR-0028), null for a direct connection. */
+  tunnel?: string | null;
 }
 
 /** Mirrors `UNLOCK_MINUTES` in src-tauri/src/db/mod.rs. */
@@ -405,6 +407,7 @@ export type ApiErrorCode =
   | "keychain"
   | "audit"
   | "history"
+  | "tunnel"
   | "commit_unknown"
   | "not_connected"
   | "read_only_violation"

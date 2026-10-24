@@ -133,6 +133,33 @@ impl WorkspaceStore {
         Ok(ws)
     }
 
+    /// The SSH bastion a connection in `group` goes through: the nearest group up the tree that sets
+    /// one (ADR-0007, ADR-0028).
+    pub fn inherited_ssh(&self, group: &str) -> AppResult<Option<String>> {
+        let ws = self.load()?;
+        let mut current = ws.groups.iter().find(|g| g.id == group);
+        let mut seen = 0;
+        while let Some(g) = current {
+            if let Some(h) = g
+                .ssh_host
+                .as_deref()
+                .map(str::trim)
+                .filter(|h| !h.is_empty())
+            {
+                return Ok(Some(h.to_string()));
+            }
+            seen += 1;
+            if seen > ws.groups.len() {
+                break; // a cycle; the store refuses them, but never loop
+            }
+            current = g
+                .parent
+                .as_deref()
+                .and_then(|p| ws.groups.iter().find(|x| x.id == p));
+        }
+        Ok(None)
+    }
+
     pub fn connection(&self, id: &str) -> AppResult<Connection> {
         self.load()?
             .connections

@@ -90,18 +90,21 @@ export function NavRail() {
 
 export function StatusBar() {
   const c = useActiveConnection();
-  const { workspace, unlocks } = useApp();
+  const { workspace, unlocks, sessions } = useApp();
   const backend = t(isTauri() ? "status.backend.tauri" : "status.backend.mock");
   if (!c) return <footer className="status"><span>{backend}</span></footer>;
   const ro = isReadOnly(c, unlocks);
   const ssh = inheritedSsh(workspace.groups, c.group);
+  // Only what the open session really uses: the group setting applies from the next connect.
+  const tunnel = sessions[c.id]?.tunnel ?? null;
   return (
     <footer className="status">
       <span className="envs">{t(`env.${c.env}` as MessageKey)}</span>
       <span><Icon name={ro ? "lock" : isUnlocked(c, unlocks) ? "lock_open" : "edit"} />
         {ro ? t("status.readOnly") : isUnlocked(c, unlocks) ? t("status.unlocked") : t("mode.readWrite")}</span>
       <span><Icon name="folder" />{groupPath(workspace.groups, c.group)}</span>
-      <span><Icon name="dns" />{c.host}:{c.port}{ssh ? " · SSH tunnel" : ""}</span>
+      <span title={tunnel ? t("status.tunnelHelp", { bastion: tunnel }) : undefined}><Icon name="dns" />{c.host}:{c.port}
+        {tunnel ? ` · ${t("status.viaTunnel", { bastion: tunnel })}` : ssh ? ` · ${t("status.tunnelNext", { bastion: ssh })}` : ""}</span>
       <span><Icon name="person" />{c.user}</span>
       <span className="sp" />
       <span><Icon name="key" />{t("status.keychain")}</span>

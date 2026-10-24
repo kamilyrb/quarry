@@ -8,6 +8,7 @@ mod files;
 mod history;
 mod redact;
 mod secrets;
+mod tunnel;
 mod workspace;
 
 use tauri::Manager;
