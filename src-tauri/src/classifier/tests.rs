@@ -413,4 +413,15 @@ fn flags_copy_stdio_and_sensitive_statements() {
         assert!(c(sql).sensitive, "{sql}");
     }
     assert!(!c("UPDATE t SET a = 'x'").sensitive);
+    for sql in [
+        "ALTER ROLE app SET app.api_key = 'k'",
+        "ALTER DATABASE d SET app.k = 'k'",
+        "ALTER SYSTEM SET app.k = 'k'",
+        "SET app.api_key = 'k'",
+        "SELECT dblink_connect('host=x password=k')",
+        "SELECT crypt('k', gen_salt('bf'))",
+        "SELECT public.pgp_sym_encrypt(data, 'k') FROM t",
+    ] {
+        assert!(c(sql).sensitive, "{sql}");
+    }
 }

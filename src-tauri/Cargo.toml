@@ -29,6 +29,7 @@ tokio = { version = "1.54.1", features = ["sync", "macros", "rt-multi-thread"] }
 fallible-iterator = "0.2"
 postgres-native-tls = "0.5.3"
 native-tls = "0.2.18"
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [profile.release]
 codegen-units = 1

@@ -23,14 +23,19 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **Write unlock** (ADR-0016): prod'da gerekçe + DB adı + 5/10/30 dk; her yazma ad yazılarak, kendi `READ WRITE`
   transaction'ında; sonrasında bağlantı yenilenir; `BEGIN`/`COMMIT`/`SET` engelli; JSONL audit log
   (`~/Library/Application Support/io.socradar.socviewer/audit.log`, 0600, fail closed).
-- Testler: **80 Rust** (34'ü gerçek PostgreSQL ister, yoksa atlanır) + **39 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0017). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Sorgu geçmişi + audit görüntüleyici** (ADR-0018): `history.db` (SQLite, 0600), backend her `execute_query`'yi
+  kaydeder; staging/prod ve hassas statement'lar maskeli (`$n`, yorumsuz; maskelenemezse metin saklanmaz), art arda
+  aynı sorgu katlanır, 10.000 kayıt sınırı. History paneli: arama, "bu bağlantı" filtresi, yeni konsolda açma,
+  temizleme; Audit görünümü `audit.log`'u salt okunur listeler.
+- Testler: **92 Rust** (34'ü gerçek PostgreSQL ister, yoksa atlanır) + **44 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0018). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. **Audit log görüntüleyici + yerel sorgu geçmişi** (gezgin çubuğundaki "History"). Karar gerekecek: sorgu geçmişi
-   nerede (JSONL mi SQLite mi), prod sorguları geçmişe metin olarak yazılsın mı (müşteri verisi içerebilir).
+1. Geçmiş özelliği native uygulamada gerçek PostgreSQL ile denenmedi (sadece birim testleri + tarayıcıda mock):
+   `npm run tauri dev` ile prod/dev sorgusu çalıştırıp History'yi ve `history.db` iznini kontrol et.
 2. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
-3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+3. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
+4. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
 **Çalışma notları (yeni oturum için):**
@@ -70,11 +75,11 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 |---|---|---|
 | Grid'de düzenleme, bekleyen değişiklikler, SQL önizleme | 🟡 | PK yoksa düzenleme kapalı |
 | Tablo yapısı ve DDL | 🟡 | `pg_get_*def` fonksiyonları; tam DDL üretimi detaylı iş |
-| Sorgu geçmişi, kayıtlı ve parametreli sorgular | 🟢 | Lokal SQLite |
+| Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular | 🟢 | Lokal SQLite (ADR-0018) |
 | Komut paleti (⌘K) | 🟢 | |
 | Export: CSV, JSON, SQL INSERT, Markdown, XLSX | 🟢 | |
 | SSH tüneli, SSL | 🟡 | `russh` |
-| Audit log, write unlock, onay akışları | 🟢 | |
+| Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | Tahmini etkilenecek satır sayısı | 🟡 | EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
 | Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
 | Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |

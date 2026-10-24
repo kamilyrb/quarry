@@ -124,12 +124,71 @@ export interface ColumnInfo {
   comment: string | null;
 }
 
+// Mirrors src-tauri/src/history.rs (ADR-0018).
+export type HistoryOutcome = "ok" | "error" | "blocked" | "cancelled";
+
+export interface HistoryEntry {
+  id: number;
+  /** RFC 3339, UTC, of the latest run. */
+  at: string;
+  connectionId: string;
+  /** As it was when the statement ran; the connection may have changed or been deleted since. */
+  connectionName: string;
+  env: Environment;
+  database: string;
+  /** null: withheld, because it could not be masked safely. */
+  sql: string | null;
+  /** Literals replaced by $n and comments dropped (staging, prod, secret-bearing statements). */
+  masked: boolean;
+  truncated: boolean;
+  kind: StatementKind | null;
+  outcome: HistoryOutcome;
+  errorCode: ApiErrorCode | null;
+  sqlstate: string | null;
+  /** Only for unmasked entries. */
+  error: string | null;
+  rows: number | null;
+  durationMs: number | null;
+  /** Consecutive identical runs folded into one entry. */
+  runs: number;
+}
+
+export interface HistoryQuery {
+  search?: string;
+  connectionId?: string;
+  /** Entries older than this id (paging). */
+  before?: number;
+  limit?: number;
+}
+
+/** One line of the audit log (src-tauri/src/audit.rs), as written. */
+export type AuditRecord = {
+  at: string;
+  connection_id: string;
+  connection: string;
+  env: Environment;
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+} & (
+  | { event: "unlock"; minutes: number; reason: string }
+  | { event: "lock" }
+  | { event: "expired" }
+  | { event: "write"; statement: string; kind: StatementKind; truncated: boolean; redacted: boolean }
+  | { event: "write-result"; outcome: "committed" | "failed" | "unknown"; rows_affected: number | null; error: string | null }
+);
+
+/** A line that could not be parsed (e.g. cut off by a crash) arrives as `{ event: "unreadable" }`. */
+export type AuditLine = AuditRecord | { event: "unreadable" };
+
 export type ApiErrorCode =
   | "io"
   | "invalid_workspace"
   | "invalid"
   | "keychain"
   | "audit"
+  | "history"
   | "commit_unknown"
   | "not_connected"
   | "read_only_violation"
@@ -188,4 +247,9 @@ export interface Api {
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;
   listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;
+  /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */
+  listHistory(query?: HistoryQuery): Promise<HistoryEntry[]>;
+  clearHistory(): Promise<void>;
+  /** The newest audit events, newest first (default 500). */
+  readAuditLog(limit?: number): Promise<AuditLine[]>;
 }

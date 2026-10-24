@@ -16,6 +16,9 @@ pub enum AppError {
     /// The audit log could not be written, so the action was not performed (ADR-0016).
     #[error("audit log unavailable: {0}")]
     Audit(String),
+    /// The local query history could not be read or written (ADR-0018).
+    #[error("query history unavailable: {0}")]
+    History(String),
     /// The connection was lost during COMMIT: the write may or may not have been committed.
     #[error("the connection was lost during COMMIT; check whether the change was applied: {0}")]
     CommitUnknown(String),
@@ -49,13 +52,14 @@ pub enum AppError {
 }
 
 impl AppError {
-    fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             AppError::Io(_) => "io",
             AppError::Json(_) => "invalid_workspace",
             AppError::Invalid(_) => "invalid",
             AppError::Keychain(_) => "keychain",
             AppError::Audit(_) => "audit",
+            AppError::History(_) => "history",
             AppError::CommitUnknown(_) => "commit_unknown",
             AppError::NotConnected => "not_connected",
             AppError::ReadOnly(_) => "read_only_violation",
@@ -116,3 +120,9 @@ impl Serialize for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl From<rusqlite::Error> for AppError {
+    fn from(e: rusqlite::Error) -> Self {
+        AppError::History(e.to_string())
+    }
+}

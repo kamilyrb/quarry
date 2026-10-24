@@ -136,6 +136,11 @@ button { font: inherit; color: inherit; }
 .li code { grid-column: 2 / 4; font: 12px var(--mono); color: var(--on-surface); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .li .t { font-size: 12px; color: var(--on-surface-var); } .li .r { font-size: 11px; color: var(--on-surface-var); }
 .li .blocked { color: var(--error); font-weight: 600; }
+.li.withheld code { font-family: var(--font); font-style: italic; color: var(--on-surface-var); }
+.li.audit { cursor: default; }
+.li.audit code { white-space: normal; overflow-wrap: anywhere; max-height: 7.5em; overflow: hidden; }
+.chip.danger { color: var(--error); border-color: var(--error); }
+.chip:disabled { opacity: .45; cursor: default; }
 
 /* planned feature cards */
 .plan-card { margin: 8px 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface-c); border: 1px dashed var(--outline-var); }

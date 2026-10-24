@@ -4,6 +4,8 @@ mod commands;
 mod db;
 mod domain;
 mod error;
+mod history;
+mod redact;
 mod secrets;
 mod workspace;
 
@@ -16,9 +18,9 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
             app.manage(db::Sessions::default());
-            app.manage(std::sync::Arc::new(audit::AuditLog::new(
-                &app.path().app_data_dir()?,
-            )));
+            let data = app.path().app_data_dir()?;
+            app.manage(std::sync::Arc::new(audit::AuditLog::new(&data)));
+            app.manage(history::History::new(&data));
             app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::CachedSecrets::new(
                 secrets::Keychain,
             )));
@@ -42,6 +44,9 @@ pub fn run() {
             commands::list_schema,
             commands::list_columns,
             commands::classify_sql,
+            commands::list_history,
+            commands::clear_history,
+            commands::read_audit_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -81,6 +81,26 @@ impl AuditLog {
         &self.path
     }
 
+    /// The newest `limit` events, newest first, for the audit viewer. A line that is not valid JSON
+    /// (e.g. cut off by a crash) is returned as `{"event": "unreadable"}` rather than hidden.
+    pub fn recent(&self, limit: usize) -> AppResult<Vec<serde_json::Value>> {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(text
+            .lines()
+            .rev()
+            .filter(|l| !l.trim().is_empty())
+            .take(limit)
+            .map(|l| {
+                serde_json::from_str(l)
+                    .unwrap_or_else(|_| serde_json::json!({ "event": "unreadable" }))
+            })
+            .collect())
+    }
+
     /// Appends one event and flushes it to disk before returning.
     pub fn record(&self, conn: &Connection, event: AuditEvent) -> AppResult<()> {
         let line = Line {
@@ -126,7 +146,7 @@ impl AuditEvent {
     /// every literal replaced by a placeholder, so no secret reaches the disk.
     pub fn write(statement: &str, kind: StatementKind, sensitive: bool) -> Self {
         let statement = if sensitive {
-            pg_query::normalize(statement).unwrap_or_else(|_| "<statement withheld>".into())
+            crate::redact::mask(statement).unwrap_or_else(|| "<statement withheld>".into())
         } else {
             statement.to_string()
         };
@@ -222,6 +242,25 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(log.path()).unwrap().lines().count(),
             5
+        );
+        // The viewer reads newest first and shows broken lines instead of skipping them.
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(log.path())
+            .unwrap()
+            .write_all(b"{\"at\": \"cut off\n")
+            .unwrap();
+        let recent = log.recent(3).unwrap();
+        let events: Vec<_> = recent
+            .iter()
+            .map(|l| l["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(events, ["unreadable", "expired", "lock"]);
+        assert!(
+            AuditLog::new(&dir.join("missing"))
+                .recent(10)
+                .unwrap()
+                .is_empty()
         );
         std::fs::remove_dir_all(dir).ok();
     }

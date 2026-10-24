@@ -10,6 +10,7 @@ use crate::classifier::{self, Statement};
 use crate::db::{ColumnInfo, ExecOptions, QueryResult, SchemaTree, Session, SessionInfo, Sessions};
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
+use crate::history::{History, HistoryEntry};
 use crate::secrets::SecretStore;
 use crate::workspace::WorkspaceStore;
 
@@ -31,27 +32,33 @@ pub async fn upsert_connection(
     secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
     audit: State<'_, Arc<AuditLog>>,
+    history: State<'_, History>,
     connection: Connection,
     password: Option<String>,
 ) -> AppResult<Workspace> {
+    let saved = connection.clone();
     let (ws, closed) =
         save_connection(&store, &**secrets, &sessions, connection, None, password).await?;
     record_end_of_unlock(&audit, closed);
+    remask_history(&history, &saved);
     Ok(ws)
 }
 
 /// Protected changes (leaving prod, turning read-only off, renaming or re-pointing a protected
 /// connection); `confirmation` must be the connection's current name.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri injects each managed state as its own argument.
 pub async fn confirm_connection_change(
     store: State<'_, WorkspaceStore>,
     secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
     audit: State<'_, Arc<AuditLog>>,
+    history: State<'_, History>,
     connection: Connection,
     confirmation: String,
     password: Option<String>,
 ) -> AppResult<Workspace> {
+    let saved = connection.clone();
     let (ws, closed) = save_connection(
         &store,
         &**secrets,
@@ -62,7 +69,15 @@ pub async fn confirm_connection_change(
     )
     .await?;
     record_end_of_unlock(&audit, closed);
+    remask_history(&history, &saved);
     Ok(ws)
+}
+
+/// A connection relabelled staging or production must not leave clear text in the history.
+fn remask_history(history: &History, conn: &Connection) {
+    if let Err(e) = history.remask(conn) {
+        eprintln!("socviewer: could not mask the query history of a protected connection: {e}");
+    }
 }
 
 /// Deletes a connection: removes it from the workspace, then closes its session (recording the end of
@@ -224,6 +239,7 @@ pub async fn disconnect(
 pub async fn execute_query(
     sessions: State<'_, Sessions>,
     audit: State<'_, Arc<AuditLog>>,
+    history: State<'_, History>,
     connection_id: String,
     sql: String,
     row_limit: Option<u32>,
@@ -238,7 +254,35 @@ pub async fn execute_query(
         confirmation: confirmation.as_deref(),
         audit: Some(&record),
     };
-    session.execute_with(&sql, opts).await
+    let result = session.execute_with(&sql, opts).await;
+    history.record_quietly(&conn, &sql, &result);
+    result
+}
+
+/// Query history, newest first (ADR-0018). `search` matches statement text and connection name.
+#[tauri::command]
+pub fn list_history(
+    history: State<'_, History>,
+    search: Option<String>,
+    connection_id: Option<String>,
+    before: Option<i64>,
+    limit: Option<u32>,
+) -> AppResult<Vec<HistoryEntry>> {
+    history.list(search.as_deref(), connection_id.as_deref(), before, limit)
+}
+
+#[tauri::command]
+pub fn clear_history(history: State<'_, History>) -> AppResult<()> {
+    history.clear()
+}
+
+/// The newest audit events, newest first (read-only view of the log, ADR-0016).
+#[tauri::command]
+pub fn read_audit_log(
+    audit: State<'_, Arc<AuditLog>>,
+    limit: Option<u32>,
+) -> AppResult<Vec<serde_json::Value>> {
+    audit.recent(limit.unwrap_or(500).clamp(1, 5_000) as usize)
 }
 
 /// Temporarily allows writes on a production session (ADR-0016). `confirmation` must be the database

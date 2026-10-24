@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -90,6 +90,22 @@ const fail = (error: ApiError): never => {
   throw error;
 };
 
+/** Rough stand-in for the backend's pg_query masking; NOT a safety layer (src-tauri/src/history.rs). */
+export function mockMask(sql: string): string {
+  let n = 0;
+  return sql
+    .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, "")
+    .replace(/'(?:[^']|'')*'|\b\d+(?:\.\d+)?\b/g, () => `$${++n}`)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const historyOutcome = (code: ApiError["code"]): HistoryOutcome | null =>
+  code === "not_connected" || code === "empty_query" ? null
+    : code === "cancelled" ? "cancelled"
+      : ["read_only_violation", "volatile_function", "unsafe_session", "confirmation_required", "audit"].includes(code) ? "blocked"
+        : "error";
+
 export function createMockApi(initial: Workspace = sample): Api {
   let ws: Workspace = structuredClone(initial);
   const sessions = new Map<string, SessionMode>();
@@ -109,9 +125,75 @@ export function createMockApi(initial: Workspace = sample): Api {
     sessions.delete(connection.id);
     return structuredClone(ws);
   };
+  const history: HistoryEntry[] = [];
+  const audit: AuditRecord[] = [];
+  const auditLine = (connectionId: string) => {
+    const c = ws.connections.find((x) => x.id === connectionId)!;
+    return { at: new Date().toISOString(), connection_id: c.id, connection: c.name, env: c.env, host: c.host, port: c.port, database: c.database, user: c.user };
+  };
+  const record = (connectionId: string, sql: string, result: QueryResult | null, error: ApiError | null) => {
+    const outcome: HistoryOutcome | null = error ? historyOutcome(error.code) : "ok";
+    const c = ws.connections.find((x) => x.id === connectionId);
+    const text = sql.trim().replace(/;\s*$/, "");
+    if (!outcome || !c || !text) return;
+    const masked = c.env === "prod" || c.env === "staging";
+    const stored = masked ? mockMask(text) : text;
+    const last = history[0];
+    const entry: HistoryEntry = {
+      id: (last?.id ?? 0) + 1, at: new Date().toISOString(), connectionId, connectionName: c.name, env: c.env, database: c.database,
+      sql: stored, masked, truncated: false, kind: result?.statement.kind ?? mockClassify(text)[0]?.kind ?? null, outcome,
+      errorCode: error?.code ?? null, sqlstate: error?.sqlstate ?? null, error: error && !masked ? error.message : null,
+      rows: result?.rowsAffected ?? null, durationMs: result?.durationMs ?? null, runs: 1,
+    };
+    if (last && last.connectionId === connectionId && last.sql === stored) history[0] = { ...entry, id: last.id, runs: last.runs + 1 };
+    else history.unshift(entry);
+  };
   const upsert = <T extends { id: string }>(list: T[], item: T) => {
     const i = list.findIndex((x) => x.id === item.id);
     return i < 0 ? [...list, item] : list.map((x, j) => (j === i ? item : x));
+  };
+  const run = (connectionId: string, sql: string, rowLimit = 1000, confirmation?: string): QueryResult => {
+    const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+    const stmts = mockClassify(sql);
+    if (stmts.length === 0) fail({ code: "empty_query", message: "nothing to run" });
+    if (stmts.length > 1) fail({ code: "multiple_statements", message: "run one statement at a time" });
+    const statement = stmts[0];
+    const unlockedWrite = unlockedUntil(connectionId) && (statement.kind === "write" || statement.kind === "ddl");
+    if (unlockedWrite) {
+      const c = ws.connections.find((x) => x.id === connectionId)!;
+      if (confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to run a write on production" });
+      audit.unshift({ ...auditLine(connectionId), event: "write", statement: sql.trim(), kind: statement.kind, truncated: false, redacted: false });
+      audit.unshift({ ...auditLine(connectionId), event: "write-result", outcome: "committed", rows_affected: 1, error: null });
+    } else if (mode === "read-only" && statement.kind !== "read") {
+      fail({
+        code: "read_only_violation",
+        message: `${statement.kind} statement is not allowed on a read-only connection`,
+        kind: statement.kind,
+        start: statement.start,
+        end: statement.end,
+      });
+    }
+    if (statement.kind !== "read") {
+      return { statement, columns: [], rows: [], truncated: false, rowsAffected: 1, durationMs: 3 };
+    }
+    // `users` has 2,500 rows so the row limit and "fetch more" can be tried.
+    const total = /\busers\b/i.test(sql) ? 2500 : 25;
+    const limit = Math.min(Math.max(1, rowLimit), MAX_ROW_LIMIT);
+    const rows = Array.from({ length: Math.min(total, limit) }, (_, i) =>
+      [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, i % 7 === 0 ? null : "2026-10-24 10:00:00+00"]);
+    return {
+      statement,
+      columns: [
+        { name: "id", type: "int8" },
+        { name: "email", type: "text" },
+        { name: "active", type: "bool" },
+        { name: "created_at", type: "timestamptz" },
+      ],
+      rows,
+      truncated: total > limit,
+      rowsAffected: total > limit ? null : rows.length,
+      durationMs: 12,
+    };
   };
   return {
     async getWorkspace() {
@@ -178,54 +260,40 @@ export function createMockApi(initial: Workspace = sample): Api {
       if (!reason.trim()) fail({ code: "invalid", message: "a reason is required to unlock writes" });
       if (confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to unlock writes" });
       unlocks.set(connectionId, Date.now() + minutes * 60_000);
+      audit.unshift({ ...auditLine(connectionId), event: "unlock", minutes, reason: reason.trim() });
       return info(connectionId, c, mode);
     },
     async lockWrites(connectionId) {
       const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+      if (unlockedUntil(connectionId)) audit.unshift({ ...auditLine(connectionId), event: "lock" });
       unlocks.delete(connectionId);
       return info(connectionId, ws.connections.find((x) => x.id === connectionId)!, mode);
     },
-    async executeQuery(connectionId, sql, rowLimit = 1000, confirmation): Promise<QueryResult> {
-      const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
-      const stmts = mockClassify(sql);
-      if (stmts.length === 0) fail({ code: "empty_query", message: "nothing to run" });
-      if (stmts.length > 1) fail({ code: "multiple_statements", message: "run one statement at a time" });
-      const statement = stmts[0];
-      const unlockedWrite = unlockedUntil(connectionId) && (statement.kind === "write" || statement.kind === "ddl");
-      if (unlockedWrite) {
-        const c = ws.connections.find((x) => x.id === connectionId)!;
-        if (confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to run a write on production" });
-      } else if (mode === "read-only" && statement.kind !== "read") {
-        fail({
-          code: "read_only_violation",
-          message: `${statement.kind} statement is not allowed on a read-only connection`,
-          kind: statement.kind,
-          start: statement.start,
-          end: statement.end,
-        });
+    async executeQuery(connectionId, sql, rowLimit, confirmation) {
+      try {
+        const result = run(connectionId, sql, rowLimit, confirmation);
+        record(connectionId, sql, result, null);
+        return result;
+      } catch (e) {
+        record(connectionId, sql, null, e as ApiError);
+        throw e;
       }
-      if (statement.kind !== "read") {
-        return { statement, columns: [], rows: [], truncated: false, rowsAffected: 1, durationMs: 3 };
-      }
-      // `users` has 2,500 rows so the row limit and "fetch more" can be tried.
-      const total = /\busers\b/i.test(sql) ? 2500 : 25;
-      const limit = Math.min(Math.max(1, rowLimit), MAX_ROW_LIMIT);
-      const rows = Array.from({ length: Math.min(total, limit) }, (_, i) =>
-        [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, i % 7 === 0 ? null : "2026-10-24 10:00:00+00"]);
-      return {
-        statement,
-        columns: [
-          { name: "id", type: "int8" },
-          { name: "email", type: "text" },
-          { name: "active", type: "bool" },
-          { name: "created_at", type: "timestamptz" },
-        ],
-        rows,
-        truncated: total > limit,
-        rowsAffected: total > limit ? null : rows.length,
-        durationMs: 12,
-      };
     },
+    async listHistory(query = {}) {
+      const q = query.search?.trim().toLowerCase();
+      return structuredClone(history
+        .filter((h) => (!q || h.sql?.toLowerCase().includes(q) || h.connectionName.toLowerCase().includes(q))
+          && (!query.connectionId || h.connectionId === query.connectionId)
+          && (query.before === undefined || h.id < query.before))
+        .slice(0, query.limit ?? 200));
+    },
+    async clearHistory() {
+      history.length = 0;
+    },
+    async readAuditLog(limit = 500) {
+      return structuredClone(audit.slice(0, limit));
+    },
+
     async cancelQuery() {},
     async classifySql(sql) {
       return mockClassify(sql);

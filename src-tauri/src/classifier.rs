@@ -139,6 +139,10 @@ fn classify_raw(sql: &str, raw: &RawStmt) -> Result<Statement, ClassifyError> {
         list.sort();
         list.dedup();
     }
+    let secret_function = found
+        .functions
+        .iter()
+        .any(|f| SECRET_FUNCTIONS.contains(&f.as_str()));
     Ok(Statement {
         kind,
         risks,
@@ -148,17 +152,23 @@ fn classify_raw(sql: &str, raw: &RawStmt) -> Result<Statement, ClassifyError> {
         operators: found.operators,
         types: found.types,
         copy_stdio: matches!(node, NodeEnum::CopyStmt(c) if !c.is_program && c.filename.is_empty()),
-        sensitive: matches!(
-            node,
-            NodeEnum::CreateRoleStmt(_)
+        sensitive: secret_function
+            || matches!(
+                node,
+                NodeEnum::CreateRoleStmt(_)
                 | NodeEnum::AlterRoleStmt(_)
+                // Settings can hold API keys and connection strings.
+                | NodeEnum::AlterRoleSetStmt(_)
+                | NodeEnum::AlterDatabaseSetStmt(_)
+                | NodeEnum::AlterSystemStmt(_)
+                | NodeEnum::VariableSetStmt(_)
                 | NodeEnum::CreateUserMappingStmt(_)
                 | NodeEnum::AlterUserMappingStmt(_)
                 | NodeEnum::CreateForeignServerStmt(_)
                 | NodeEnum::AlterForeignServerStmt(_)
                 | NodeEnum::CreateSubscriptionStmt(_)
                 | NodeEnum::AlterSubscriptionStmt(_)
-        ),
+            ),
     })
 }
 
@@ -344,6 +354,31 @@ fn is_side_effect_call(func_call: &Value) -> bool {
     // A function name we cannot read is treated as dangerous.
     last_name(&func_call["funcname"]).is_none_or(is_side_effect_function)
 }
+
+/// Functions whose arguments are usually a password, key or connection string; statements calling
+/// them are stored masked (ADR-0016, ADR-0018).
+const SECRET_FUNCTIONS: &[&str] = &[
+    "set_config",
+    "crypt",
+    "hmac",
+    "encrypt",
+    "encrypt_iv",
+    "decrypt",
+    "decrypt_iv",
+    "pgp_sym_encrypt",
+    "pgp_sym_encrypt_bytea",
+    "pgp_sym_decrypt",
+    "pgp_sym_decrypt_bytea",
+    "pgp_pub_encrypt",
+    "pgp_pub_encrypt_bytea",
+    "pgp_pub_decrypt",
+    "pgp_pub_decrypt_bytea",
+    "dblink",
+    "dblink_connect",
+    "dblink_connect_u",
+    "dblink_exec",
+    "dblink_send_query",
+];
 
 /// Built-in functions that change state even inside a `SELECT`. User-defined functions cannot be
 /// known here; the `READ ONLY` transaction (layer 3) and a read-only DB role (layer 4) cover them.

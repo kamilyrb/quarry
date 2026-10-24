@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Icon } from "../components/Icon";
 import { Explorer } from "../features/explorer/Explorer";
+import { HistoryPanel } from "../features/history/HistoryPanel";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
@@ -17,6 +18,7 @@ export default function App() {
   const load = useApp((s) => s.load);
   const c = useActiveConnection();
   const unlocks = useApp((s) => s.unlocks);
+  const rail = useApp((s) => s.rail);
   // Re-render every second while any unlock runs, so the frame, badge and countdowns follow the clock.
   const now = useNow(Object.keys(unlocks).length > 0);
   useEffect(() => {
@@ -39,7 +41,7 @@ export default function App() {
       <DangerStrip />
       <div className="body" style={{ gridTemplateColumns: "72px 300px 1fr" }}>
         <NavRail />
-        <Explorer />
+        {rail === "history" ? <HistoryPanel /> : <Explorer />}
         <Main />
       </div>
       <StatusBar />

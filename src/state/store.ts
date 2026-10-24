@@ -83,8 +83,8 @@ interface AppState {
   clearSnack(): void;
   /** Opens every group above `groupId`, so a new connection is visible. */
   revealGroup(groupId: string): void;
-  /** Focuses the connection's console tab, opening one if it has none. */
-  openConsole(connectionId: string, opts?: { forceNew?: boolean }): void;
+  /** Focuses the connection's console tab, opening one if it has none. With `sql`, always a new tab holding it. */
+  openConsole(connectionId: string, opts?: { forceNew?: boolean; sql?: string }): void;
   activateTab(id: string): void;
   closeTab(id: string): void;
   setTabSql(id: string, sql: string): void;
@@ -164,13 +164,13 @@ export const useApp = create<AppState>((set, get) => ({
   },
   selectConnection: (id) => get().openConsole(id),
   openConsole: (connectionId, opts) => {
-    const existing = opts?.forceNew ? undefined : get().tabs.find((t) => t.connectionId === connectionId);
+    const existing = opts?.forceNew || opts?.sql !== undefined ? undefined : get().tabs.find((t) => t.connectionId === connectionId);
     if (existing) {
       set({ activeTabId: existing.id, activeConnectionId: connectionId });
       return;
     }
     const n = get().tabs.filter((t) => t.connectionId === connectionId).length;
-    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: "", rowLimit: 1000 };
+    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: opts?.sql ?? "", rowLimit: 1000 };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
   },
   activateTab: (id) => {
