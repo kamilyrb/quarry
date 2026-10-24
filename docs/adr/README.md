@@ -26,3 +26,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0020 | [ER diyagramı](0020-er-diyagrami.md)                                                       | Kabul edildi  | 2026-10-24 |
 | 0021 | [Veritabanı sağlığı (Insights, Health çekirdeği)](0021-veritabani-sagligi.md)                 | Kabul edildi  | 2026-10-24 |
 | 0022 | [Kayıtlı ve parametreli sorgular](0022-kayitli-sorgular.md)                                 | Kabul edildi  | 2026-10-24 |
+| 0023 | [Komut paleti (⌘K)](0023-komut-paleti.md)                                                  | Kabul edildi  | 2026-10-24 |

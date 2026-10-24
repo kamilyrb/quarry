@@ -43,12 +43,14 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **Kayıtlı / parametreli sorgular** (ADR-0022): `history.db`'de `saved_queries`; konsolda ⌘S; Saved rail'i
   (klasör, arama, düzenle, sil); `:ad` parametreleri açma dialogunda doldurulur, değerler hep tırnaklı literal ya da
   NULL; sonuç yeni konsola metin olarak konur, çalışmaz.
-- Testler: **99 Rust** (37'si gerçek PostgreSQL ister, yoksa atlanır) + **69 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0022). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Komut paleti** (ADR-0023): ⌘K / üst arama kutusu; eylemler, bağlantılar, yüklü şemaların tabloları ve
+  diyagramları, Health, kayıtlı sorgular. Hiçbir giriş SQL çalıştırmaz; ortam etiketi her girişte.
+- Testler: **99 Rust** (37'si gerçek PostgreSQL ister, yoksa atlanır) + **72 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0023). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Yapı sekmesi, yeni ağaç, ER diyagramı, Health ve kayıtlı sorgular native uygulamada denenmedi (sadece
-   tarayıcıda mock + Rust testleri).
+1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular ve komut paleti native uygulamada denenmedi (Health
+   denendi).
 2. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
@@ -90,7 +92,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Grid'de düzenleme, bekleyen değişiklikler, SQL önizleme | 🟡 | PK yoksa düzenleme kapalı |
 | Tablo yapısı ve DDL ✅ | 🟡 | ADR-0019; üretilen DDL'de yetki, sahiplik, policy, partition yok |
 | Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular ✅ | 🟢 | Lokal SQLite (ADR-0018, ADR-0022) |
-| Komut paleti (⌘K) | 🟢 | |
+| Komut paleti (⌘K) ✅ | 🟢 | ADR-0023 |
 | Export: CSV, JSON, SQL INSERT, Markdown, XLSX | 🟢 | |
 | SSH tüneli, SSL | 🟡 | `russh` |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |

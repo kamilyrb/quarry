@@ -20,7 +20,7 @@ export function TopBar() {
           <Icon name="expand_more" small />
         </button>
       )}
-      <div className="search"><Icon name="search" />{t("search.placeholder")}<kbd>⌘K</kbd></div>
+      <button className="search" onClick={() => useApp.getState().setPalette(true)}><Icon name="search" />{t("search.placeholder")}<kbd>⌘K</kbd></button>
       {c && (
         <span className="env-badge">
           {c.env === "prod" && <Icon name={ro ? "lock" : "lock_open"} small fill />}

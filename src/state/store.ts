@@ -91,6 +91,7 @@ interface AppState {
   /** Keyed by connection id. */
   health: Record<string, HealthState>;
   saved: Loadable<SavedQuery[]> | null;
+  paletteOpen: boolean;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -105,6 +106,7 @@ interface AppState {
   /** Focuses the connection's console tab, opening one if it has none. With `sql`, always a new tab holding it. */
   openConsole(connectionId: string, opts?: { forceNew?: boolean; sql?: string; savedId?: string; title?: string }): void;
   loadSaved(): Promise<void>;
+  setPalette(open: boolean): void;
   /** Saves and reloads the list; rejects with the backend's error. */
   saveQuery(input: SavedQueryInput): Promise<SavedQuery>;
   deleteSaved(id: string): Promise<void>;
@@ -166,6 +168,7 @@ export const useApp = create<AppState>((set, get) => ({
   graphs: {},
   health: {},
   saved: null,
+  paletteOpen: false,
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -218,6 +221,7 @@ export const useApp = create<AppState>((set, get) => ({
       sql: opts?.sql ?? "", rowLimit: 1000, savedId: opts?.savedId };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
   },
+  setPalette: (paletteOpen) => set({ paletteOpen }),
   loadSaved: async () => {
     if (get().saved?.status === "loading") return;
     if (!get().saved) set({ saved: { status: "loading" } });

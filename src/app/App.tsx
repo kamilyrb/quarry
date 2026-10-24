@@ -10,6 +10,7 @@ import { InsightsPanel } from "../features/health/InsightsPanel";
 import { SavedPanel } from "../features/saved/SavedPanel";
 import { SaveQueryDialog } from "../features/saved/SaveQueryDialog";
 import { OpenSavedDialog } from "../features/saved/OpenSavedDialog";
+import { CommandPalette } from "../features/palette/CommandPalette";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
@@ -38,6 +39,20 @@ export default function App() {
   }, [now, unlocks]);
 
   useEffect(() => { void load(); }, [load]);
+  const paletteOpen = useApp((s) => s.paletteOpen);
+  useEffect(() => {
+    // Capture phase, so the SQL editor does not see ⌘K first.
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        const st = useApp.getState();
+        if (!st.dialog) st.setPalette(!st.paletteOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   useEffect(() => {
     document.documentElement.style.setProperty("--env", envColor(c?.env ?? "local"));
   }, [c?.env]);
@@ -54,6 +69,7 @@ export default function App() {
       </div>
       <StatusBar />
       <Dialogs />
+      {paletteOpen && <CommandPalette />}
       <Snackbar />
     </div>
   );

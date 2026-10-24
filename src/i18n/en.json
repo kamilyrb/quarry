@@ -392,5 +392,16 @@
   "health.noProblems": "No problems found in {count} tables.",
   "health.problems": "Problems ({count})",
   "health.moreFindings": "{count} more in the table list below.",
-  "health.openFor": "open {time}"
+  "health.openFor": "open {time}",
+  "palette.title": "Command palette",
+  "palette.none": "Nothing matches.",
+  "palette.newConsole": "New console on the active connection",
+  "palette.goTo": "Go to {place}",
+  "palette.tablesNote": "Tables appear once a connection's schema is loaded (expand it in the explorer).",
+  "palette.kind.action": "action",
+  "palette.kind.connection": "console",
+  "palette.kind.table": "structure",
+  "palette.kind.schema": "diagram",
+  "palette.kind.saved": "saved",
+  "palette.kind.health": "health"
 }
