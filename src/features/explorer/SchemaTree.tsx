@@ -44,12 +44,16 @@ export function StatusRow({ row }: { row: Extract<Row, { kind: "status" }> }) {
 }
 
 export function SchemaRow({ row }: { row: Extract<Row, { kind: "schema" }> }) {
-  const toggleExpanded = useApp((s) => s.toggleExpanded);
+  const { toggleExpanded, openDiagram } = useApp();
   return (
     <div className="node" style={pad(row.depth)} onClick={() => toggleExpanded(row.key)} role="treeitem" aria-expanded={row.open}>
       <span className="tw ms">{row.open ? "expand_more" : "chevron_right"}</span>
       <Icon name="schema" small className="gico" /><span className="lbl">{row.name}</span>
-      <span className="meta">{row.count}</span>
+      <span className="meta hide-hover">{row.count}</span>
+      <span className="acts" onClick={(e) => e.stopPropagation()}>
+        <button className="icon-btn" title={t("diagram.open")} aria-label={t("diagram.open")}
+          onClick={() => openDiagram(row.connectionId, row.name)}><Icon name="account_tree" /></button>
+      </span>
     </div>
   );
 }

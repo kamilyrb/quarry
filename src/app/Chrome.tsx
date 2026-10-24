@@ -66,7 +66,7 @@ const RAIL: { id: Rail; icon: string; label: MessageKey; planned?: boolean }[] =
   { id: "explorer", icon: "account_tree", label: "rail.explorer" },
   { id: "saved", icon: "bookmark", label: "rail.saved", planned: true },
   { id: "history", icon: "history", label: "rail.history" },
-  { id: "diagram", icon: "schema", label: "rail.diagram", planned: true },
+  { id: "diagram", icon: "schema", label: "rail.diagram" },
   { id: "dashboards", icon: "dashboard", label: "rail.dashboards", planned: true },
   { id: "insights", icon: "monitoring", label: "rail.insights", planned: true },
 ];

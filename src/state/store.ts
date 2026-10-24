@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type RelationDetails, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -14,9 +14,10 @@ export type DialogState =
 
 export interface ConsoleTab {
   id: string;
-  /** A SQL console, or the structure view of one relation (ADR-0019). */
-  kind?: "console" | "structure";
+  /** A SQL console, the structure view of one relation (ADR-0019) or a schema's ER diagram (ADR-0020). */
+  kind?: "console" | "structure" | "diagram";
   relation?: { oid: number; schema: string; name: string };
+  schema?: string;
   connectionId: string;
   title: string;
   sql: string;
@@ -77,6 +78,8 @@ interface AppState {
   columns: Record<string, Loadable<ColumnInfo[]>>;
   /** Keyed by `${connectionId}:${relationOid}`. */
   details: Record<string, Loadable<RelationDetails>>;
+  /** Keyed by `${connectionId}:${schema}`. */
+  graphs: Record<string, Loadable<SchemaGraph>>;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -93,6 +96,9 @@ interface AppState {
   /** Focuses the relation's structure tab, opening one if needed. */
   openStructure(connectionId: string, relation: { oid: number; schema: string; name: string }): void;
   loadDetails(connectionId: string, relation: number, force?: boolean): Promise<void>;
+  /** Focuses the schema's diagram tab, opening one if needed. */
+  openDiagram(connectionId: string, schema: string): void;
+  loadGraph(connectionId: string, schema: string, force?: boolean): Promise<void>;
   activateTab(id: string): void;
   closeTab(id: string): void;
   setTabSql(id: string, sql: string): void;
@@ -135,6 +141,7 @@ export const useApp = create<AppState>((set, get) => ({
   schemas: {},
   columns: {},
   details: {},
+  graphs: {},
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -158,6 +165,7 @@ export const useApp = create<AppState>((set, get) => ({
       unlocks: drop(s.unlocks),
       columns: Object.fromEntries(Object.entries(s.columns).filter(([k]) => !k.startsWith(`${connectionId}:`))),
       details: Object.fromEntries(Object.entries(s.details).filter(([k]) => !k.startsWith(`${connectionId}:`))),
+      graphs: Object.fromEntries(Object.entries(s.graphs).filter(([k]) => !k.startsWith(`${connectionId}:`))),
     });
   },
   openDialog: (dialog) => set({ dialog }),
@@ -175,12 +183,12 @@ export const useApp = create<AppState>((set, get) => ({
   selectConnection: (id) => get().openConsole(id),
   openConsole: (connectionId, opts) => {
     const existing = opts?.forceNew || opts?.sql !== undefined ? undefined
-      : get().tabs.find((t) => t.connectionId === connectionId && t.kind !== "structure");
+      : get().tabs.find((t) => t.connectionId === connectionId && (t.kind ?? "console") === "console");
     if (existing) {
       set({ activeTabId: existing.id, activeConnectionId: connectionId });
       return;
     }
-    const n = get().tabs.filter((t) => t.connectionId === connectionId && t.kind !== "structure").length;
+    const n = get().tabs.filter((t) => t.connectionId === connectionId && (t.kind ?? "console") === "console").length;
     const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: opts?.sql ?? "", rowLimit: 1000 };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
   },
@@ -206,6 +214,29 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     set({ details: { ...get().details, [key]: next } });
+  },
+  openDiagram: (connectionId, schema) => {
+    const existing = get().tabs.find((t) => t.kind === "diagram" && t.connectionId === connectionId && t.schema === schema);
+    if (existing) {
+      set({ activeTabId: existing.id, activeConnectionId: connectionId });
+      return;
+    }
+    const tab: ConsoleTab = { id: crypto.randomUUID(), kind: "diagram", schema, connectionId, title: schema, sql: "", rowLimit: 1000 };
+    set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  loadGraph: async (connectionId, schema, force) => {
+    const key = `${connectionId}:${schema}`;
+    const prev = get().graphs[key];
+    if (prev && (prev.status === "loading" || (prev.status === "ready" && !force))) return;
+    set({ graphs: { ...get().graphs, [key]: { status: "loading" } } });
+    let next: Loadable<SchemaGraph>;
+    try {
+      next = { status: "ready", data: await get().withSession(connectionId, () => api.schemaGraph(connectionId, schema)) };
+    } catch (e) {
+      next = { status: "error", error: e as ApiError };
+    }
+    if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
+    set({ graphs: { ...get().graphs, [key]: next } });
   },
   activateTab: (id) => {
     const tab = get().tabs.find((t) => t.id === id);
@@ -263,7 +294,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     // Columns and structure can be stale after a refresh too.
     const fresh = <T,>(m: Record<string, T>) => force ? Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${connectionId}:`))) : m;
-    set({ schemas: { ...get().schemas, [connectionId]: next }, columns: fresh(get().columns), details: fresh(get().details) });
+    set({ schemas: { ...get().schemas, [connectionId]: next }, columns: fresh(get().columns), details: fresh(get().details), graphs: fresh(get().graphs) });
   },
   loadColumns: async (connectionId, relation) => {
     const key = `${connectionId}:${relation}`;

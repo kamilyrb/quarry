@@ -8,8 +8,8 @@ use tauri::State;
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
 use crate::db::{
-    ColumnInfo, ExecOptions, QueryResult, RelationDetails, SchemaTree, Session, SessionInfo,
-    Sessions,
+    ColumnInfo, ExecOptions, QueryResult, RelationDetails, SchemaGraph, SchemaTree, Session,
+    SessionInfo, Sessions,
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
@@ -380,6 +380,20 @@ pub async fn describe_relation(
         .get(&connection_id)
         .await?
         .relation_details(relation)
+        .await
+}
+
+/// Tables, columns and foreign keys of one schema for the ER diagram.
+#[tauri::command]
+pub async fn schema_graph(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    schema: String,
+) -> AppResult<SchemaGraph> {
+    sessions
+        .get(&connection_id)
+        .await?
+        .schema_graph(&schema)
         .await
 }
 

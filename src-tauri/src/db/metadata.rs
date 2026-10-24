@@ -1,4 +1,8 @@
 //! Schema browsing from `pg_catalog` (roadmap: schema tree). Only fixed, read-only catalog queries.
+//!
+//! Rows are read with `try_get` and skipped when a value is missing: `pg_get_*` functions read the
+//! live catalog cache, so an object dropped by another session while we read returns NULL there.
+//! A panic would end the app (release builds abort on panic).
 
 use serde::Serialize;
 
@@ -125,7 +129,7 @@ impl Session {
             .catalog_query(SCHEMAS, &[])
             .await?
             .iter()
-            .map(|r| r.get(0))
+            .filter_map(|r| r.try_get(0).ok())
             .collect();
         let relations = self
             .catalog_query(RELATIONS, &[])
@@ -133,12 +137,12 @@ impl Session {
             .iter()
             .filter_map(|r| {
                 Some(Relation {
-                    oid: r.get(0),
-                    schema: r.get(1),
-                    name: r.get(2),
-                    kind: RelationKind::from_relkind(r.get(3))?,
-                    estimated_rows: r.get(4),
-                    comment: r.get(5),
+                    oid: r.try_get(0).ok()?,
+                    schema: r.try_get(1).ok()?,
+                    name: r.try_get(2).ok()?,
+                    kind: RelationKind::from_relkind(r.try_get(3).ok()?)?,
+                    estimated_rows: r.try_get(4).ok()?,
+                    comment: r.try_get(5).ok()?,
                 })
             })
             .collect();
@@ -146,17 +150,19 @@ impl Session {
             .catalog_query(FUNCTIONS, &[])
             .await?
             .iter()
-            .map(|r| Function {
-                oid: r.get(0),
-                schema: r.get(1),
-                name: r.get(2),
-                arguments: r.get(3),
-                kind: match r.get::<_, i8>(4) as u8 {
-                    b'p' => "procedure",
-                    b'a' => "aggregate",
-                    b'w' => "window",
-                    _ => "function",
-                },
+            .filter_map(|r| {
+                Some(Function {
+                    oid: r.try_get(0).ok()?,
+                    schema: r.try_get(1).ok()?,
+                    name: r.try_get(2).ok()?,
+                    arguments: r.try_get(3).ok()?,
+                    kind: match r.try_get::<_, i8>(4).ok()? as u8 {
+                        b'p' => "procedure",
+                        b'a' => "aggregate",
+                        b'w' => "window",
+                        _ => "function",
+                    },
+                })
             })
             .collect();
         Ok(SchemaTree {
@@ -171,14 +177,16 @@ impl Session {
             .catalog_query(COLUMNS, &[&relation])
             .await?
             .iter()
-            .map(|r| ColumnInfo {
-                name: r.get(0),
-                type_name: r.get(1),
-                not_null: r.get(2),
-                primary_key: r.get(3),
-                foreign_key: r.get(4),
-                default: r.get(5),
-                comment: r.get(6),
+            .filter_map(|r| {
+                Some(ColumnInfo {
+                    name: r.try_get(0).ok()?,
+                    type_name: r.try_get(1).ok()?,
+                    not_null: r.try_get(2).ok()?,
+                    primary_key: r.try_get(3).ok()?,
+                    foreign_key: r.try_get(4).ok()?,
+                    default: r.try_get(5).ok()?,
+                    comment: r.try_get(6).ok()?,
+                })
             })
             .collect())
     }

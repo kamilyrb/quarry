@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, RelationDetails, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -278,6 +278,27 @@ export function createMockApi(initial: Workspace = sample): Api {
         record(connectionId, sql, null, e as ApiError);
         throw e;
       }
+    },
+    async schemaGraph(connectionId, schema) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      const end = (oid: number, columns: string[]) => {
+        const r = sampleSchema.relations.find((x) => x.oid === oid)!;
+        return { oid, schema: r.schema, table: r.name, columns };
+      };
+      const graph: SchemaGraph = {
+        schema,
+        tables: sampleSchema.relations.filter((r) => r.schema === schema && r.kind !== "sequence").map((r) => ({
+          oid: r.oid, name: r.name, kind: r.kind,
+          columns: (sampleColumns[r.oid] ?? [col("id", "bigint", { notNull: true, primaryKey: true })])
+            .map(({ name, type, notNull, primaryKey, foreignKey }) => ({ name, type, notNull, primaryKey, foreignKey })),
+        })),
+        foreignKeys: [
+          { oid: 500, name: "orders_user_id_fkey", from: end(2, ["user_id"]), to: end(1, ["id"]) },
+          { oid: 501, name: "order_lines_order_id_fkey", from: end(3, ["order_id"]), to: end(2, ["id"]) },
+          { oid: 502, name: "invoices_order_id_fkey", from: end(8, ["order_id"]), to: end(2, ["id"]) },
+        ].filter((k) => k.from.schema === schema || k.to.schema === schema),
+      };
+      return structuredClone(graph);
     },
     async describeRelation(connectionId, relation) {
       if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });

@@ -266,8 +266,16 @@ table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mo
 .ddl { margin: 0; padding: 14px 16px; font: 12.5px/1.7 var(--mono); white-space: pre; overflow: auto; }
 
 /* ER view */
-.v-er { grid-template-rows: 44px 1fr; }
-.er { overflow: auto; background-color: var(--surface); background-image: radial-gradient(color-mix(in srgb, var(--outline) 35%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
+.v-diagram { display: grid; grid-template-rows: 44px 1fr; min-height: 0; min-width: 0; }
+.v-diagram .toolbar { gap: 8px; padding: 0 12px; }
+.v-diagram .toolbar > * { flex: none; white-space: nowrap; }
+.v-diagram .toolbar .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.er { position: relative; overflow: hidden; touch-action: none; cursor: grab; min-height: 0; }
+.er:active { cursor: grabbing; }
+.er .empty { position: absolute; inset: 0; }
+.er-title { font: 600 13px var(--font); }
+.er-col { font: 11.5px var(--mono); white-space: pre; }
+.er { background-color: var(--surface); background-image: radial-gradient(color-mix(in srgb, var(--outline) 35%, transparent) 1px, transparent 1px); background-size: 18px 18px; }
 
 /* inspector */
 .inspector { width: 300px; background: var(--surface-low); border-left: 1px solid var(--outline-var); display: flex; flex-direction: column; min-height: 0; }

@@ -44,6 +44,7 @@ pub fn run() {
             commands::list_schema,
             commands::list_columns,
             commands::describe_relation,
+            commands::schema_graph,
             commands::classify_sql,
             commands::list_history,
             commands::clear_history,

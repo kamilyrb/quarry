@@ -32,11 +32,16 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   kalktı), arama yüklü şemalardaki nesneleri de bulur; tablo/view/sequence için structure sekmesi (kolonlar,
   index, constraint, gelen FK, trigger) ve üretilmiş DDL (kopyala / konsola koy, çalıştırmaz). DDL round-trip testi
   gerçek PostgreSQL'de.
-- Testler: **95 Rust** (35'i gerçek PostgreSQL ister, yoksa atlanır) + **52 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0019). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **ER diyagramı** (ADR-0020): şema başına diyagram sekmesi, `elkjs` ile otomatik yerleşim (lazy yüklenir); 80
+  tablodan büyük şemada odak tablosu + 1–3 adım komşular; başka şemaya giden FK'ler stub kutu; tıkla-vurgula,
+  çift tık yapı sekmesi. Girişler: gezginde şema satırı düğmesi ve sol çubuktaki Diagram. Katalog satırları artık
+  `try_get` ile okunuyor (eşzamanlı DROP'ta panic → release'te uygulama kapanması düzeltildi).
+- Testler: **96 Rust** (36'sı gerçek PostgreSQL ister, yoksa atlanır) + **57 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0020). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Yapı sekmesi ve yeni ağaç native uygulamada denenmedi (sadece tarayıcıda mock + Rust entegrasyon testi).
+1. Yapı sekmesi, yeni ağaç ve ER diyagramı native uygulamada denenmedi (sadece tarayıcıda mock + Rust entegrasyon
+   testleri).
 2. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
 3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
@@ -45,7 +50,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - Rust: `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Kontroller: `cd src-tauri && cargo fmt && cargo clippy
   --all-targets -- -D warnings && cargo test`; frontend `npm run typecheck && npm test`.
 - Entegrasyon testleri için **geçici PostgreSQL** (kullanıcının Postgres.app sunucusuna dokunmaz; unix soket kapalı,
-  sadece TCP 55432):
+  sadece TCP 55432). Şema oluşturup silen testler `SCHEMA_DDL` kilidiyle sırayla çalışır (bkz. `db/tests.rs`):
   `pg_ctl -D <scratch>/pgdata -o "-p 55432 -k '' -c listen_addresses=localhost" start` (Postgres.app 16 binary'leri,
   `initdb -U postgres --pwfile` ile şifre `testpw`), sonra
   `SOCVIEWER_TEST_PG=postgres://postgres:testpw@localhost:55432/postgres cargo test`.
@@ -93,7 +98,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 |---|---|---|
 | Bağlama duyarlı autocomplete (alias, JOIN, CTE) | 🔴 | Yarım yazılmış SQL'i tolere eden bir parser gerekiyor |
 | Görsel EXPLAIN ve index önerisi | 🟡 | `EXPLAIN (ANALYZE, FORMAT JSON)` |
-| ER diyagramı (otomatik yerleşim) | 🟡 | `elkjs` |
+| ER diyagramı (otomatik yerleşim) ✅ | 🟡 | `elkjs`, ADR-0020 |
 | Ortamlar arası şema karşılaştırma | 🔴 | Diff + migration üretimi |
 
 ## Faz 4: Performans içgörüleri (sonra)

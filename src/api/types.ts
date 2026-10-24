@@ -164,6 +164,28 @@ export interface RelationDetails {
   ddl: string;
 }
 
+// Mirrors src-tauri/src/db/graph.rs (ADR-0020).
+export interface GraphTable {
+  oid: number;
+  name: string;
+  kind: RelationKind;
+  columns: { name: string; type: string; notNull: boolean; primaryKey: boolean; foreignKey: boolean }[];
+}
+
+export interface GraphEnd {
+  oid: number;
+  schema: string;
+  table: string;
+  columns: string[];
+}
+
+export interface SchemaGraph {
+  schema: string;
+  tables: GraphTable[];
+  /** Every foreign key that starts or ends in the schema; the other end may be in another schema. */
+  foreignKeys: { oid: number; name: string; from: GraphEnd; to: GraphEnd }[];
+}
+
 // Mirrors src-tauri/src/history.rs (ADR-0018).
 export type HistoryOutcome = "ok" | "error" | "blocked" | "cancelled";
 
@@ -287,6 +309,8 @@ export interface Api {
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;
   listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;
+  /** Tables, columns and foreign keys of one schema, for the ER diagram. */
+  schemaGraph(connectionId: string, schema: string): Promise<SchemaGraph>;
   /** Structure and generated DDL of one relation (read-only catalog queries). */
   describeRelation(connectionId: string, relation: number): Promise<RelationDetails>;
   /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */

@@ -58,6 +58,10 @@ fn as_read(sql: &str) -> Statement {
     }
 }
 
+/// Tests that create and drop schemas run one at a time: a catalog read in one of them could
+/// otherwise meet an object another one is dropping ("cache lookup failed").
+static SCHEMA_DDL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn scalar(s: &Session, sql: &str) -> Value {
     let r = s
         .execute(sql)
@@ -532,6 +536,7 @@ async fn connect_racing_a_save_is_not_installed() {
 
 #[tokio::test]
 async fn read_only_rejects_hidden_user_code() {
+    let _ddl = SCHEMA_DDL.lock().await;
     let Some(rw) = open(Environment::Dev, false).await else {
         return;
     };
@@ -589,6 +594,7 @@ async fn read_only_rejects_hidden_user_code() {
 
 #[tokio::test]
 async fn schema_tree_lists_user_objects_in_read_only_sessions() {
+    let _ddl = SCHEMA_DDL.lock().await;
     let Some(rw) = open(Environment::Dev, false).await else {
         return;
     };
@@ -596,6 +602,7 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
         return;
     };
     for sql in [
+        "DROP SCHEMA IF EXISTS socviewer_meta CASCADE",
         "CREATE SCHEMA socviewer_meta",
         "CREATE TABLE socviewer_meta.orders (id bigserial PRIMARY KEY, total numeric(10,2) NOT NULL DEFAULT 0, note text)",
         "COMMENT ON TABLE socviewer_meta.orders IS 'customer orders'",
@@ -685,6 +692,7 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
 /// The generated DDL recreates the same structure: describe, drop, run the script, describe again.
 #[tokio::test]
 async fn relation_details_and_ddl_round_trip() {
+    let _ddl = SCHEMA_DDL.lock().await;
     let Some(rw) = open(Environment::Dev, false).await else {
         return;
     };
@@ -804,6 +812,81 @@ async fn relation_details_and_ddl_round_trip() {
 }
 
 #[tokio::test]
+async fn schema_graph_has_tables_columns_and_foreign_keys() {
+    let _ddl = SCHEMA_DDL.lock().await;
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "DROP SCHEMA IF EXISTS socviewer_graph CASCADE",
+        "DROP SCHEMA IF EXISTS socviewer_graph_ext CASCADE",
+        "CREATE SCHEMA socviewer_graph",
+        "CREATE SCHEMA socviewer_graph_ext",
+        "CREATE TABLE socviewer_graph_ext.tenants (id int PRIMARY KEY)",
+        "CREATE TABLE socviewer_graph.users (id int PRIMARY KEY, tenant int REFERENCES socviewer_graph_ext.tenants)",
+        "CREATE TABLE socviewer_graph.memberships (a int, b int, user_id int REFERENCES socviewer_graph.users, \
+           PRIMARY KEY (a, b))",
+        "CREATE TABLE socviewer_graph.notes (a int, b int, FOREIGN KEY (b, a) REFERENCES socviewer_graph.memberships (b, a))",
+        "CREATE TABLE socviewer_graph.events (at date, user_id int REFERENCES socviewer_graph.users) PARTITION BY RANGE (at)",
+        "CREATE TABLE socviewer_graph.events_1 PARTITION OF socviewer_graph.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let g = ro.schema_graph("socviewer_graph").await.unwrap();
+    let names: Vec<_> = g.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["events", "memberships", "notes", "users"],
+        "partitions left out"
+    );
+    let users = g.tables.iter().find(|t| t.name == "users").unwrap();
+    assert!(users.columns[0].primary_key && users.columns[1].foreign_key);
+    let fk = |table: &str| {
+        g.foreign_keys
+            .iter()
+            .filter(|k| k.from.table == table)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        fk("users")[0].to.schema,
+        "socviewer_graph_ext",
+        "cross-schema targets are kept"
+    );
+    assert_eq!(fk("notes")[0].from.columns, ["b", "a"]);
+    assert_eq!(
+        fk("notes")[0].to.columns,
+        ["b", "a"],
+        "column order follows the key"
+    );
+    assert_eq!(
+        fk("events").len(),
+        1,
+        "partition copies of a foreign key are left out"
+    );
+    // The other schema sees the incoming key too.
+    let ext = ro.schema_graph("socviewer_graph_ext").await.unwrap();
+    assert_eq!(ext.foreign_keys.len(), 1);
+    assert!(
+        ro.schema_graph("no_such_schema")
+            .await
+            .unwrap()
+            .tables
+            .is_empty()
+    );
+    for sql in [
+        "DROP SCHEMA socviewer_graph CASCADE",
+        "DROP SCHEMA socviewer_graph_ext CASCADE",
+    ] {
+        rw.execute(sql).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {
         return;
@@ -843,6 +926,7 @@ async fn stop_cancels_a_statement_waiting_for_the_session() {
 
 #[tokio::test]
 async fn schema_loads_while_the_user_transaction_is_aborted() {
+    let _ddl = SCHEMA_DDL.lock().await;
     let Some(rw) = open(Environment::Dev, false).await else {
         return;
     };
@@ -856,6 +940,7 @@ async fn schema_loads_while_the_user_transaction_is_aborted() {
 /// A role whose default search_path puts a schema with look-alike functions before pg_catalog.
 #[tokio::test]
 async fn planted_functions_in_search_path_never_run_in_our_checks() {
+    let _ddl = SCHEMA_DDL.lock().await;
     let Some(admin) = open(Environment::Dev, false).await else {
         return;
     };

@@ -185,100 +185,113 @@ impl Session {
             .await?
             .into_iter();
         let mut next = || results.next().unwrap_or_default();
-        let head = next();
-        let head = head
-            .first()
-            .ok_or_else(|| AppError::Invalid("the object no longer exists".into()))?;
-        let head = Head {
-            qualified: head.get(0),
-            schema: head.get(1),
-            name: head.get(2),
-            kind: RelationKind::from_relkind(head.get(3))
-                .ok_or_else(|| AppError::Invalid("not a table, view or sequence".into()))?,
-            comment: head.get(4),
-            partition_key: head.get(5),
-            view_definition: head.get(6),
-            foreign_server: head.get(7),
-            row_security: head.get(8),
-            force_row_security: head.get(9),
-        };
+        let head_rows = next();
+        let gone = || AppError::Invalid("the object no longer exists".into());
+        let row = head_rows.first().ok_or_else(gone)?;
+        let head = (|| {
+            Some(Head {
+                qualified: row.try_get(0).ok()?,
+                schema: row.try_get(1).ok()?,
+                name: row.try_get(2).ok()?,
+                kind: RelationKind::from_relkind(row.try_get(3).ok()?)?,
+                comment: row.try_get(4).ok()?,
+                partition_key: row.try_get(5).ok()?,
+                view_definition: row.try_get(6).ok()?,
+                foreign_server: row.try_get(7).ok()?,
+                row_security: row.try_get(8).ok()?,
+                force_row_security: row.try_get(9).ok()?,
+            })
+        })()
+        .ok_or_else(|| AppError::Invalid("not a table, view or sequence".into()))?;
         let columns: Vec<ColumnDetail> = next()
             .iter()
-            .map(|r| ColumnDetail {
-                name: r.get(0),
-                quoted: r.get(1),
-                type_name: r.get(2),
-                not_null: r.get(3),
-                primary_key: r.get(4),
-                foreign_key: r.get(5),
-                default: r.get(6),
-                identity: match r.get::<_, String>(7).as_str() {
-                    "a" => Some("always"),
-                    "d" => Some("by-default"),
-                    _ => None,
-                },
-                generated: match r.get::<_, String>(8).as_str() {
-                    "s" => Some("stored"),
-                    "v" => Some("virtual"),
-                    _ => None,
-                },
-                collation: r.get(9),
-                comment: r.get(10),
+            .filter_map(|r| {
+                Some(ColumnDetail {
+                    name: r.try_get(0).ok()?,
+                    quoted: r.try_get(1).ok()?,
+                    type_name: r.try_get(2).ok()?,
+                    not_null: r.try_get(3).ok()?,
+                    primary_key: r.try_get(4).ok()?,
+                    foreign_key: r.try_get(5).ok()?,
+                    default: r.try_get(6).ok()?,
+                    identity: match r.try_get::<_, String>(7).ok()?.as_str() {
+                        "a" => Some("always"),
+                        "d" => Some("by-default"),
+                        _ => None,
+                    },
+                    generated: match r.try_get::<_, String>(8).ok()?.as_str() {
+                        "s" => Some("stored"),
+                        "v" => Some("virtual"),
+                        _ => None,
+                    },
+                    collation: r.try_get(9).ok()?,
+                    comment: r.try_get(10).ok()?,
+                })
             })
             .collect();
         let constraints: Vec<ConstraintInfo> = next()
             .iter()
-            .map(|r| ConstraintInfo {
-                name: r.get(0),
-                quoted: r.get(1),
-                kind: match r.get::<_, String>(2).as_str() {
-                    "p" => "primary-key",
-                    "u" => "unique",
-                    "f" => "foreign-key",
-                    "c" => "check",
-                    _ => "exclusion",
-                },
-                definition: r.get(3),
+            .filter_map(|r| {
+                Some(ConstraintInfo {
+                    name: r.try_get(0).ok()?,
+                    quoted: r.try_get(1).ok()?,
+                    kind: match r.try_get::<_, String>(2).ok()?.as_str() {
+                        "p" => "primary-key",
+                        "u" => "unique",
+                        "f" => "foreign-key",
+                        "c" => "check",
+                        _ => "exclusion",
+                    },
+                    definition: r.try_get(3).ok()?,
+                })
             })
             .collect();
         let indexes: Vec<IndexInfo> = next()
             .iter()
-            .map(|r| IndexInfo {
-                name: r.get(0),
-                definition: r.get(1),
-                method: r.get(2),
-                unique: r.get(3),
-                primary: r.get(4),
-                constraint: r.get(5),
+            .filter_map(|r| {
+                Some(IndexInfo {
+                    name: r.try_get(0).ok()?,
+                    definition: r.try_get(1).ok()?,
+                    method: r.try_get(2).ok()?,
+                    unique: r.try_get(3).ok()?,
+                    primary: r.try_get(4).ok()?,
+                    constraint: r.try_get(5).ok()?,
+                })
             })
             .collect();
         let referenced_by = next()
             .iter()
-            .map(|r| Reference {
-                name: r.get(0),
-                from: r.get(1),
-                definition: r.get(2),
+            .filter_map(|r| {
+                Some(Reference {
+                    name: r.try_get(0).ok()?,
+                    from: r.try_get(1).ok()?,
+                    definition: r.try_get(2).ok()?,
+                })
             })
             .collect();
         let triggers: Vec<TriggerInfo> = next()
             .iter()
-            .map(|r| TriggerInfo {
-                name: r.get(0),
-                definition: r.get(1),
-                enabled: r.get(2),
-                quoted: r.get(3),
+            .filter_map(|r| {
+                Some(TriggerInfo {
+                    name: r.try_get(0).ok()?,
+                    definition: r.try_get(1).ok()?,
+                    enabled: r.try_get(2).ok()?,
+                    quoted: r.try_get(3).ok()?,
+                })
             })
             .collect();
         let sequence_rows = next();
         let sequence = if head.kind == RelationKind::Sequence {
-            sequence_rows.first().map(|r| SequenceInfo {
-                type_name: r.get(0),
-                start: r.get(1),
-                increment: r.get(2),
-                min: r.get(3),
-                max: r.get(4),
-                cache: r.get(5),
-                cycle: r.get(6),
+            sequence_rows.first().and_then(|r| {
+                Some(SequenceInfo {
+                    type_name: r.try_get(0).ok()?,
+                    start: r.try_get(1).ok()?,
+                    increment: r.try_get(2).ok()?,
+                    min: r.try_get(3).ok()?,
+                    max: r.try_get(4).ok()?,
+                    cache: r.try_get(5).ok()?,
+                    cycle: r.try_get(6).ok()?,
+                })
             })
         } else {
             None
