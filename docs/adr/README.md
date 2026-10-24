@@ -17,3 +17,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0011 | [PostgreSQL oturumu, çalıştırıcı ve keychain](0011-postgresql-oturum-ve-calistirici.md)    | Kabul edildi  | 2026-10-24 |
 | 0012 | [Bağlantı ve grup dialogları](0012-baglanti-ve-grup-dialoglari.md)                        | Kabul edildi  | 2026-10-24 |
 | 0013 | [SQL editörü ve sonuç grid'i](0013-sql-editoru-ve-sonuc-gridi.md)                         | Kabul edildi  | 2026-10-24 |
+| 0014 | [Şema ağacı ve katalog sorguları](0014-sema-agaci.md)                                     | Kabul edildi  | 2026-10-24 |

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type Environment, type QueryResult, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -34,6 +34,8 @@ export interface RunState {
   log: LogLine[];
 }
 
+export type Loadable<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; error: ApiError };
+
 export const emptyRun: RunState = { running: false, result: null, error: null, blocked: null, mark: null, log: [] };
 
 export interface Snack {
@@ -60,6 +62,9 @@ interface AppState {
   /** Open backend sessions, as last reported by the backend. */
   sessions: Record<string, SessionInfo>;
   runs: Record<string, RunState>;
+  schemas: Record<string, Loadable<SchemaTree>>;
+  /** Keyed by `${connectionId}:${relationOid}`. */
+  columns: Record<string, Loadable<ColumnInfo[]>>;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -76,6 +81,12 @@ interface AppState {
   setTabSql(id: string, sql: string): void;
   setSession(connectionId: string, info: SessionInfo | null): void;
   updateRun(tabId: string, patch: Partial<RunState>, log?: Omit<LogLine, "at">): void;
+  /** The open session, connecting first if needed (`fresh` reconnects). */
+  ensureSession(connectionId: string, fresh?: boolean): Promise<SessionInfo>;
+  /** Runs `call` with an open session; reconnects once if the backend closed it (nothing ran then). */
+  withSession<T>(connectionId: string, call: () => Promise<T>): Promise<T>;
+  loadSchema(connectionId: string, force?: boolean): Promise<void>;
+  loadColumns(connectionId: string, relation: number): Promise<void>;
   selectConnection(id: string): void;
   setRail(rail: Rail): void;
   setTreeMode(mode: TreeMode): void;
@@ -101,6 +112,8 @@ export const useApp = create<AppState>((set, get) => ({
   activeTabId: null,
   sessions: {},
   runs: {},
+  schemas: {},
+  columns: {},
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -148,6 +161,52 @@ export const useApp = create<AppState>((set, get) => ({
   setSession: (connectionId, info) => {
     const { [connectionId]: _, ...rest } = get().sessions;
     set({ sessions: info ? { ...rest, [connectionId]: info } : rest });
+  },
+  ensureSession: async (connectionId, fresh) => {
+    const current = get().sessions[connectionId];
+    if (current && !fresh) return current;
+    const info = await api.connect(connectionId);
+    get().setSession(connectionId, info);
+    return info;
+  },
+  withSession: async (connectionId, call) => {
+    await get().ensureSession(connectionId);
+    try {
+      return await call();
+    } catch (e) {
+      if ((e as ApiError).code !== "not_connected") throw e;
+      await get().ensureSession(connectionId, true);
+      return call();
+    }
+  },
+  loadSchema: async (connectionId, force) => {
+    const prev = get().schemas[connectionId];
+    if (prev && (prev.status === "loading" || (prev.status === "ready" && !force))) return;
+    set({ schemas: { ...get().schemas, [connectionId]: { status: "loading" } } });
+    let next: Loadable<SchemaTree>;
+    try {
+      next = { status: "ready", data: await get().withSession(connectionId, () => api.listSchema(connectionId)) };
+    } catch (e) {
+      next = { status: "error", error: e as ApiError };
+    }
+    // Columns can be stale after a refresh too.
+    const columns = force
+      ? Object.fromEntries(Object.entries(get().columns).filter(([k]) => !k.startsWith(`${connectionId}:`)))
+      : get().columns;
+    set({ schemas: { ...get().schemas, [connectionId]: next }, columns });
+  },
+  loadColumns: async (connectionId, relation) => {
+    const key = `${connectionId}:${relation}`;
+    const prev = get().columns[key];
+    if (prev && prev.status !== "error") return;
+    set({ columns: { ...get().columns, [key]: { status: "loading" } } });
+    let next: Loadable<ColumnInfo[]>;
+    try {
+      next = { status: "ready", data: await get().withSession(connectionId, () => api.listColumns(connectionId, relation)) };
+    } catch (e) {
+      next = { status: "error", error: e as ApiError };
+    }
+    set({ columns: { ...get().columns, [key]: next } });
   },
   updateRun: (tabId, patch, line) => {
     const prev = get().runs[tabId] ?? emptyRun;

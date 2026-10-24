@@ -4,11 +4,12 @@ import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { connectionsInGroup, envColor, groupPath } from "../../safety/environment";
 import { useApp } from "../../state/store";
+import { SchemaBranch } from "./SchemaTree";
 
 const pad = (depth: number) => ({ paddingLeft: 8 + depth * 14 });
 
 export function Explorer() {
-  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog } = useApp();
+  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog, activeConnectionId, loadSchema } = useApp();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const visible = (c: Connection) =>
@@ -22,6 +23,8 @@ export function Explorer() {
           onClick={() => openDialog({ kind: "group", id: null, parent: null })}><Icon name="create_new_folder" /></button>
         <button className="icon-btn" title={t("explorer.newConnection")} aria-label={t("explorer.newConnection")}
           onClick={() => openDialog({ kind: "connection", id: null, group: null })}><Icon name="add_link" /></button>
+        <button className="icon-btn" title={t("schema.refresh")} aria-label={t("schema.refresh")} disabled={!activeConnectionId}
+          onClick={() => activeConnectionId && void loadSchema(activeConnectionId, true)}><Icon name="refresh" /></button>
       </div>
       <div className="field"><Icon name="search" small />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("explorer.search")} />
@@ -109,15 +112,22 @@ function EnvTree({ visible }: { visible: (c: Connection) => boolean }) {
 }
 
 function ConnectionNode({ conn, depth, showPath }: { conn: Connection; depth: number; showPath?: boolean }) {
-  const { workspace, activeConnectionId, selectConnection } = useApp();
+  const { workspace, activeConnectionId, selectConnection, expanded, toggleExpanded } = useApp();
   const color = envColor(conn.env);
+  const key = `c:${conn.id}`;
+  const open = !!expanded[key];
   return (
-    <div className={`node ${activeConnectionId === conn.id ? "sel" : ""}`} style={pad(depth)} onClick={() => selectConnection(conn.id)}>
-      <span className="tw" />
+    <>
+    <div className={`node ${activeConnectionId === conn.id ? "sel" : ""}`} style={pad(depth)} onClick={() => selectConnection(conn.id)}
+      role="treeitem" aria-expanded={open}>
+      <button className="tw ms twisty" aria-label={t(open ? "schema.collapse" : "schema.expand")}
+        onClick={(e) => { e.stopPropagation(); toggleExpanded(key); }}>{open ? "expand_more" : "chevron_right"}</button>
       <span className="env-dot" style={{ background: color }} />
       <span className="lbl"><b>{conn.name}</b>{showPath && <span style={{ color: "var(--on-surface-var)", fontWeight: 400 }}> {groupPath(workspace.groups, conn.group)}</span>}</span>
       {conn.env === "prod" && <Icon name="lock" small style={{ color: "var(--env-prod)" }} />}
       <span className="meta"><span className="env-tag" style={{ color, borderColor: color }}>{t(`env.${conn.env}` as MessageKey)}</span></span>
     </div>
+    {open && <SchemaBranch connectionId={conn.id} depth={depth + 1} />}
+    </>
   );
 }

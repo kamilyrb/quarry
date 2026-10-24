@@ -1,6 +1,6 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
-import type { Api, ApiError, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -20,6 +20,37 @@ const sample: Workspace = {
     conn({ id: "wh", name: "warehouse", group: "analytics", env: "prod", host: "analytics.internal", database: "warehouse", user: "readonly_role" }),
     conn({ id: "local", name: "local-pg", group: "personal", env: "local", host: "localhost", database: "app_dev", user: "kamil" }),
   ],
+};
+
+const rel = (oid: number, schema: string, name: string, kind: Relation["kind"], estimatedRows: number | null = null): Relation =>
+  ({ oid, schema, name, kind, estimatedRows, comment: null });
+
+const sampleSchema: SchemaTree = {
+  schemas: ["billing", "public"],
+  relations: [
+    rel(1, "public", "users", "table", 2500),
+    rel(2, "public", "orders", "table", 184_000),
+    rel(3, "public", "order_lines", "table", 912_000),
+    rel(4, "public", "events", "partitioned-table", 12_400_000),
+    rel(5, "public", "active_users", "view"),
+    rel(6, "public", "daily_revenue", "materialized-view", 730),
+    rel(7, "public", "users_id_seq", "sequence"),
+    rel(8, "billing", "invoices", "table", 51_000),
+  ],
+  functions: [
+    { oid: 100, schema: "public", name: "full_name", arguments: "u users", kind: "function" },
+    { oid: 101, schema: "billing", name: "close_month", arguments: "month date", kind: "procedure" },
+  ],
+};
+
+const col = (name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo =>
+  ({ name, type, notNull: false, primaryKey: false, foreignKey: false, default: null, comment: null, ...extra });
+
+const sampleColumns: Record<number, ColumnInfo[]> = {
+  1: [col("id", "bigint", { notNull: true, primaryKey: true, default: "nextval('users_id_seq'::regclass)" }), col("email", "text", { notNull: true }),
+    col("active", "boolean", { notNull: true, default: "true" }), col("created_at", "timestamp with time zone", { default: "now()" })],
+  2: [col("id", "bigint", { notNull: true, primaryKey: true }), col("user_id", "bigint", { notNull: true, foreignKey: true }),
+    col("total", "numeric(10,2)", { notNull: true, comment: "in EUR" }), col("status", "order_status")],
 };
 
 /**
@@ -147,6 +178,14 @@ export function createMockApi(initial: Workspace = sample): Api {
     async cancelQuery() {},
     async classifySql(sql) {
       return mockClassify(sql);
+    },
+    async listSchema(connectionId) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      return structuredClone(sampleSchema);
+    },
+    async listColumns(connectionId, relation) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      return structuredClone(sampleColumns[relation] ?? []);
     },
   };
 }

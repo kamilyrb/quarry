@@ -14,4 +14,6 @@ export const tauriApi: Api = {
   executeQuery: (connectionId, sql) => invoke("execute_query", { connectionId, sql }),
   cancelQuery: (connectionId) => invoke("cancel_query", { connectionId }),
   classifySql: (sql) => invoke("classify_sql", { sql }),
+  listSchema: (connectionId) => invoke("list_schema", { connectionId }),
+  listColumns: (connectionId, relation) => invoke("list_columns", { connectionId, relation }),
 };

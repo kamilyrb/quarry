@@ -584,3 +584,219 @@ async fn read_only_rejects_hidden_user_code() {
         .unwrap();
     rw.execute("DROP SCHEMA socviewer_t CASCADE").await.unwrap();
 }
+
+#[tokio::test]
+async fn schema_tree_lists_user_objects_in_read_only_sessions() {
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "CREATE SCHEMA socviewer_meta",
+        "CREATE TABLE socviewer_meta.orders (id bigserial PRIMARY KEY, total numeric(10,2) NOT NULL DEFAULT 0, note text)",
+        "COMMENT ON TABLE socviewer_meta.orders IS 'customer orders'",
+        "COMMENT ON COLUMN socviewer_meta.orders.total IS 'in EUR'",
+        "CREATE TABLE socviewer_meta.lines (order_id bigint REFERENCES socviewer_meta.orders (id), qty int)",
+        "CREATE VIEW socviewer_meta.big_orders AS SELECT * FROM socviewer_meta.orders WHERE total > 100",
+        "CREATE MATERIALIZED VIEW socviewer_meta.totals AS SELECT sum(total) FROM socviewer_meta.orders",
+        "CREATE FUNCTION socviewer_meta.f(a int, b text) RETURNS int LANGUAGE sql AS 'SELECT a'",
+        "CREATE TABLE socviewer_meta.events (at date) PARTITION BY RANGE (at)",
+        "CREATE TABLE socviewer_meta.events_2026 PARTITION OF socviewer_meta.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let checks =
+        async {
+            let tree = ro.schema_tree().await.unwrap();
+            assert!(tree.schemas.contains(&"socviewer_meta".to_string()));
+            assert!(!tree.schemas.iter().any(|s| s == "pg_catalog"
+                || s == "information_schema"
+                || s.starts_with("pg_toast")));
+            let rel = |name: &str| {
+                tree.relations
+                    .iter()
+                    .find(|r| r.schema == "socviewer_meta" && r.name == name)
+            };
+            assert_eq!(rel("orders").unwrap().kind, metadata::RelationKind::Table);
+            assert_eq!(
+                rel("orders").unwrap().comment.as_deref(),
+                Some("customer orders")
+            );
+            assert_eq!(
+                rel("big_orders").unwrap().kind,
+                metadata::RelationKind::View
+            );
+            assert_eq!(
+                rel("totals").unwrap().kind,
+                metadata::RelationKind::MaterializedView
+            );
+            assert_eq!(
+                rel("orders_id_seq").unwrap().kind,
+                metadata::RelationKind::Sequence
+            );
+            assert_eq!(
+                rel("events").unwrap().kind,
+                metadata::RelationKind::PartitionedTable
+            );
+            assert!(
+                rel("events_2026").is_none(),
+                "partitions are listed under their parent only"
+            );
+            // dblink is installed on the test server; extension members are hidden.
+            assert!(!tree.functions.iter().any(|f| f.name.starts_with("dblink")));
+            let f = tree
+                .functions
+                .iter()
+                .find(|f| f.schema == "socviewer_meta" && f.name == "f")
+                .unwrap();
+            assert_eq!(
+                (f.arguments.as_str(), f.kind),
+                ("a integer, b text", "function")
+            );
+
+            let cols = ro.columns(rel("orders").unwrap().oid).await.unwrap();
+            let names: Vec<_> = cols.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names, ["id", "total", "note"]);
+            assert!(
+                cols[0].primary_key
+                    && cols[0].not_null
+                    && cols[0].default.as_deref().unwrap().starts_with("nextval")
+            );
+            assert_eq!(cols[1].type_name, "numeric(10,2)");
+            assert_eq!(cols[1].comment.as_deref(), Some("in EUR"));
+            assert!(!cols[2].not_null && !cols[2].primary_key);
+            let lines = ro.columns(rel("lines").unwrap().oid).await.unwrap();
+            assert!(lines[0].foreign_key);
+            // Catalog queries ran inside READ ONLY transactions and left the session clean.
+            assert_eq!(scalar(&ro, "SHOW transaction_read_only").await, json!("on"));
+        };
+    checks.await;
+    rw.execute("DROP SCHEMA socviewer_meta CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn catalog_queries_need_an_open_session() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let sessions = Sessions::default();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    sessions.close("c").await;
+    assert!(matches!(s.schema_tree().await, Err(AppError::NotConnected)));
+}
+
+#[tokio::test]
+async fn stop_cancels_a_statement_waiting_for_the_session() {
+    let Some(s) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let s = Arc::new(s);
+    let first = {
+        let s = s.clone();
+        tokio::spawn(async move { s.execute("SELECT pg_sleep(1)").await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let queued = {
+        let s = s.clone();
+        tokio::spawn(async move {
+            s.execute("CREATE TEMP TABLE socviewer_should_not_exist (a int)")
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.cancel().await.unwrap();
+    assert_eq!(sqlstate(first.await.unwrap().unwrap_err()), "57014");
+    assert!(matches!(queued.await.unwrap(), Err(AppError::Cancelled)));
+    // The queued DDL never ran, and the session still works.
+    let exists = "SELECT to_regclass('pg_temp.socviewer_should_not_exist') IS NOT NULL";
+    assert_eq!(scalar(&s, exists).await, json!(false));
+}
+
+#[tokio::test]
+async fn schema_loads_while_the_user_transaction_is_aborted() {
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    rw.execute("BEGIN").await.unwrap();
+    assert!(rw.execute("SELECT 1/0").await.is_err());
+    // Separate metadata connection: the user's aborted transaction does not matter.
+    assert!(!rw.schema_tree().await.unwrap().schemas.is_empty());
+    rw.execute("ROLLBACK").await.unwrap();
+}
+
+/// A role whose default search_path puts a schema with look-alike functions before pg_catalog.
+#[tokio::test]
+async fn planted_functions_in_search_path_never_run_in_our_checks() {
+    let Some(admin) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some((mut conn, _)) = target() else {
+        return;
+    };
+    for sql in [
+        "DROP OWNED BY socviewer_shadow_role",
+        "DROP ROLE IF EXISTS socviewer_shadow_role",
+    ] {
+        let _ = admin.execute(sql).await;
+    }
+    for sql in [
+        "CREATE ROLE socviewer_shadow_role LOGIN PASSWORD 'shadowpw'",
+        "CREATE SCHEMA socviewer_shadow AUTHORIZATION socviewer_shadow_role",
+        "ALTER ROLE socviewer_shadow_role SET search_path = socviewer_shadow, pg_catalog",
+        // Each one would take advisory lock 4243 and pretend everything is fine.
+        "CREATE FUNCTION socviewer_shadow.pg_backend_pid() RETURNS int LANGUAGE sql \
+         AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 0 $$",
+        "CREATE FUNCTION socviewer_shadow.obj_description(oid, name) RETURNS text LANGUAGE sql \
+         AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 'x'::text $$",
+        "CREATE FUNCTION socviewer_shadow.pg_has_role(name, text, text) RETURNS bool LANGUAGE sql \
+         AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT false $$",
+        // Always evaluated: `=` on text (pg_locks.locktype = 'advisory') and current_setting().
+        "CREATE FUNCTION socviewer_shadow.text_eq(text, text) RETURNS bool LANGUAGE sql \
+         AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT $1 OPERATOR(pg_catalog.=) $2 $$",
+        "CREATE OPERATOR socviewer_shadow.= (LEFTARG = text, RIGHTARG = text, FUNCTION = socviewer_shadow.text_eq)",
+        "CREATE FUNCTION socviewer_shadow.current_setting(text) RETURNS text LANGUAGE sql \
+         AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 'on'::text $$",
+        "ALTER FUNCTION socviewer_shadow.text_eq(text, text) OWNER TO socviewer_shadow_role",
+        "ALTER FUNCTION socviewer_shadow.current_setting(text) OWNER TO socviewer_shadow_role",
+        "ALTER OPERATOR socviewer_shadow.= (text, text) OWNER TO socviewer_shadow_role",
+        "ALTER FUNCTION socviewer_shadow.pg_backend_pid() OWNER TO socviewer_shadow_role",
+        "ALTER FUNCTION socviewer_shadow.obj_description(oid, name) OWNER TO socviewer_shadow_role",
+        "ALTER FUNCTION socviewer_shadow.pg_has_role(name, text, text) OWNER TO socviewer_shadow_role",
+    ] {
+        admin
+            .execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    conn.env = Environment::Prod;
+    conn.user = "socviewer_shadow_role".into();
+    let checks = async {
+        let s = Session::connect(&conn, Some("shadowpw")).await.unwrap();
+        assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+        let tree = s.schema_tree().await.unwrap();
+        assert!(tree.schemas.contains(&"socviewer_shadow".to_string()));
+        let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4243";
+        assert_eq!(
+            scalar(&admin, held).await,
+            json!("0"),
+            "a planted function ran"
+        );
+    };
+    checks.await;
+    for sql in [
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'socviewer_shadow_role'",
+        "DROP SCHEMA socviewer_shadow CASCADE",
+        "DROP ROLE socviewer_shadow_role",
+    ] {
+        admin
+            .execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+}

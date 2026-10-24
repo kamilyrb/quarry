@@ -23,6 +23,9 @@ pub enum AppError {
     MultipleStatements,
     #[error("nothing to run")]
     EmptyQuery,
+    /// Stop was pressed before the statement started; it never ran.
+    #[error("cancelled before it started")]
+    Cancelled,
     /// The session no longer matches what the safety layers assume; nothing was executed.
     #[error("unsafe session: {0}")]
     UnsafeSession(String),
@@ -51,6 +54,7 @@ impl AppError {
             AppError::Parse(_) => "parse_error",
             AppError::MultipleStatements => "multiple_statements",
             AppError::EmptyQuery => "empty_query",
+            AppError::Cancelled => "cancelled",
             AppError::UnsafeSession(_) => "unsafe_session",
             AppError::VolatileFunction(_) => "volatile_function",
             AppError::ConfirmationRequired(_) => "confirmation_required",

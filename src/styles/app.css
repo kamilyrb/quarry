@@ -344,3 +344,14 @@ button.switch { padding: 0; }
 .result .grid-wrap { min-height: 0; }
 .banner code { font-family: var(--mono); }
 .tab button.x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }
+
+/* schema tree */
+.node .twisty { border: 0; background: none; padding: 0; cursor: pointer; color: var(--on-surface-var); }
+.node.muted-node { color: var(--on-surface-var); font-size: 12px; cursor: default; gap: 6px; }
+.node .lbl.cat { color: var(--on-surface-var); font-size: 12px; }
+.node .lbl .args { color: var(--outline); font-family: var(--mono); font-size: 11px; margin-left: 2px; }
+.node .meta.mono { font-family: var(--mono); font-size: 10.5px; }
+.node .pk { color: var(--warn); }
+.node.leaf { cursor: default; }
+.node .meta.mono { display: block; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+.node.leaf .lbl { flex: none; }

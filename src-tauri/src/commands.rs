@@ -3,7 +3,7 @@
 use tauri::State;
 
 use crate::classifier::{self, Statement};
-use crate::db::{QueryResult, Session, SessionInfo, Sessions};
+use crate::db::{ColumnInfo, QueryResult, SchemaTree, Session, SessionInfo, Sessions};
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
 use crate::secrets::SecretStore;
@@ -134,6 +134,25 @@ pub async fn execute_query(
     sql: String,
 ) -> AppResult<QueryResult> {
     sessions.get(&connection_id).await?.execute(&sql).await
+}
+
+/// Schemas, relations and functions for the explorer (read-only catalog queries).
+#[tauri::command]
+pub async fn list_schema(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+) -> AppResult<SchemaTree> {
+    sessions.get(&connection_id).await?.schema_tree().await
+}
+
+/// Columns of one relation, loaded when the user expands it.
+#[tauri::command]
+pub async fn list_columns(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    relation: u32,
+) -> AppResult<Vec<ColumnInfo>> {
+    sessions.get(&connection_id).await?.columns(relation).await
 }
 
 #[tauri::command]

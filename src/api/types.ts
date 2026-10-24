@@ -78,6 +78,43 @@ export interface QueryResult {
   durationMs: number;
 }
 
+// Mirrors src-tauri/src/db/metadata.rs.
+export type RelationKind = "table" | "partitioned-table" | "view" | "materialized-view" | "foreign-table" | "sequence";
+
+export interface Relation {
+  oid: number;
+  schema: string;
+  name: string;
+  kind: RelationKind;
+  /** Planner estimate; null if the table was never analyzed. */
+  estimatedRows: number | null;
+  comment: string | null;
+}
+
+export interface DbFunction {
+  oid: number;
+  schema: string;
+  name: string;
+  arguments: string;
+  kind: "function" | "procedure" | "aggregate" | "window";
+}
+
+export interface SchemaTree {
+  schemas: string[];
+  relations: Relation[];
+  functions: DbFunction[];
+}
+
+export interface ColumnInfo {
+  name: string;
+  type: string;
+  notNull: boolean;
+  primaryKey: boolean;
+  foreignKey: boolean;
+  default: string | null;
+  comment: string | null;
+}
+
 export type ApiErrorCode =
   | "io"
   | "invalid_workspace"
@@ -88,6 +125,7 @@ export type ApiErrorCode =
   | "parse_error"
   | "multiple_statements"
   | "empty_query"
+  | "cancelled"
   | "unsafe_session"
   | "volatile_function"
   | "confirmation_required"
@@ -125,4 +163,7 @@ export interface Api {
   executeQuery(connectionId: string, sql: string): Promise<QueryResult>;
   cancelQuery(connectionId: string): Promise<void>;
   classifySql(sql: string): Promise<Statement[]>;
+  /** Needs an open session (`connect`). */
+  listSchema(connectionId: string): Promise<SchemaTree>;
+  listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;
 }

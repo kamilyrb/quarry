@@ -90,29 +90,13 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     else void execute(stmtText, range);
   };
 
-  const ensureSession = async (fresh: boolean) => {
-    const current = useApp.getState().sessions[connection.id];
-    if (current && !fresh) return current;
-    const info = await api.connect(connection.id);
-    useApp.getState().setSession(connection.id, info);
-    return info;
-  };
-
   const execute = async (stmtText: string, range: { from: number; to: number }) => {
     mark(null);
     setPanel("results");
     updateRun(tab.id, { running: true, error: null, blocked: null });
     try {
-      await ensureSession(false);
-      let result;
-      try {
-        result = await api.executeQuery(connection.id, stmtText);
-      } catch (e) {
-        // The session was closed (e.g. the connection was edited); the statement did not run.
-        if ((e as ApiError).code !== "not_connected") throw e;
-        await ensureSession(true);
-        result = await api.executeQuery(connection.id, stmtText);
-      }
+      // On `not_connected` the statement did not run; withSession reconnects once and retries.
+      const result = await useApp.getState().withSession(connection.id, () => api.executeQuery(connection.id, stmtText));
       const what = result.columns.length
         ? t("console.rows", { count: result.rows.length, more: result.truncated ? "+" : "" })
         : t("console.affected", { count: result.rowsAffected ?? 0 });

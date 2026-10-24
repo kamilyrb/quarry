@@ -22,17 +22,22 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
   sözdizimi, ⌘↵ imleçteki statement'ı ya da seçimi çalıştırır), TanStack Virtual ile sonuç grid'i, Messages paneli,
   iptal, sunucu hatası / read-only ihlali konumunun editörde işaretlenmesi, read-only'de okuma dışı statement'ı
   göndermeden engelleme, riskli statement'ta (WHERE'siz UPDATE/DELETE, DROP, TRUNCATE; staging'de her yazma) onay,
-  yetki uyarıları şeridi. Tarayıcıda mock ile doğrulandı; native uygulamada gerçek PostgreSQL ile UI üzerinden henüz
-  denenmedi.
-- Testler: 54 Rust (22'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 28 frontend.
+  yetki uyarıları şeridi. Native uygulamada gerçek PostgreSQL ile uçtan uca denendi.
+- **Şema ağacı** (`src/features/explorer/SchemaTree.tsx`, `src-tauri/src/db/metadata.rs`, ADR-0014):
+  şema → tablolar / view'lar / foreign / sequence / fonksiyonlar → kolonlar (PK/FK, tip, NULL'lanabilirlik), tahmini
+  satır sayısı, çift tıkla `SELECT … LIMIT 100` konsolu. Katalog sorguları read-only oturumda READ ONLY transaction'da.
+- Testler: 59 Rust (27'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+  yoksa atlanır) + 34 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Native uygulamada uçtan uca deneme (gerçek PostgreSQL + keychain) ve çıkan sorunlar.
-2. Şema ağacı (schema/tablo/view/fonksiyon/sequence/kolon), `pg_catalog` sorguları read-only oturumdan.
-3. Sonuç sayfalama (1000 satır sınırının ötesi), kolon boyutlandırma, hücre kopyalama.
-4. Write unlock akışı (süreli, sebep, audit log).
-5. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
+1. Sonuç sayfalama (1000 satır sınırının ötesi), kolon boyutlandırma, hücre kopyalama.
+2. Write unlock akışı (süreli, sebep, audit log).
+3. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
+4. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+
+Not: Native uygulama gerçek PostgreSQL ile uçtan uca denendi (2026-10-24): bağlantı, keychain, read-only transaction,
+1000 satır sınırı, engellenen DELETE/SET, sunucu hatası. Tasarım sadeleştirme keşifleri
+`docs/design/mockup-v2-compact.html` ve `mockup-v3-layout.html`'de; şimdilik mevcut tasarımla devam (Kamil).
 
 ## Faz 1: Çekirdek (MVP)
 

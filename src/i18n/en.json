@@ -156,5 +156,21 @@
   "risk.side-effect-function": "Calls a function with side effects.",
   "risk.staging-write": "This changes data or schema on STAGING.",
   "console.changed": "The text changed while the statement was being prepared. Run it again.",
-  "console.noStatementAtCursor": "Put the cursor inside a statement (or select one) to run it."
+  "console.noStatementAtCursor": "Put the cursor inside a statement (or select one) to run it.",
+  "schema.loading": "Loading…",
+  "schema.error": "Could not load the schema",
+  "schema.retry": "Retry",
+  "schema.empty": "No user schemas",
+  "schema.refresh": "Refresh schema",
+  "schema.expand": "Show schema",
+  "schema.collapse": "Hide schema",
+  "schema.cat.tables": "Tables",
+  "schema.cat.views": "Views",
+  "schema.cat.foreign": "Foreign tables",
+  "schema.cat.sequences": "Sequences",
+  "schema.cat.functions": "Functions",
+  "schema.more": "{count} more not shown",
+  "schema.openHint": "Double-click to open a console with SELECT … LIMIT 100",
+  "schema.estimate": "Estimated rows (planner statistics)",
+  "console.error.cancelled": "Cancelled before it started"
 }

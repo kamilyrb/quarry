@@ -29,6 +29,8 @@ pub fn run() {
             commands::disconnect,
             commands::execute_query,
             commands::cancel_query,
+            commands::list_schema,
+            commands::list_columns,
             commands::classify_sql,
         ])
         .run(tauri::generate_context!())

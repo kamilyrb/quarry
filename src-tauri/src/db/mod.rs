@@ -13,12 +13,13 @@
 //! If the transaction state is ever unknown (a failed `ROLLBACK`), the session is closed instead of
 //! running the next statement in it.
 
+pub mod metadata;
 mod value;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt, pin_mut};
@@ -26,11 +27,15 @@ use postgres_native_tls::MakeTlsConnector;
 use serde::Serialize;
 use tokio::sync::Mutex;
 use tokio_postgres::config::SslMode;
-use tokio_postgres::{CancelToken, Client, Config, GenericClient, NoTls, Transaction};
+use tokio_postgres::types::ToSql;
+use tokio_postgres::{
+    CancelToken, Client, Config, GenericClient, NoTls, Row, SimpleQueryMessage, Transaction,
+};
 
 use crate::classifier::{self, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
+pub use metadata::{ColumnInfo, SchemaTree};
 use value::Cell;
 
 /// Rows returned to the UI per query until paging lands with the result grid.
@@ -39,11 +44,16 @@ pub const ROW_LIMIT: usize = 1000;
 const READ_ONLY_STATEMENT_TIMEOUT: &str = "300s";
 const READ_ONLY_LOCK_TIMEOUT: &str = "5s";
 const READ_ONLY_IDLE_IN_TX_TIMEOUT: &str = "60s";
+/// Schema browsing must stay snappy and never hold prod for long.
+const CATALOG_STATEMENT_TIMEOUT: &str = "30s";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-const SETTINGS_CHECK: &str = "SELECT current_setting('standard_conforming_strings'), \
-    current_setting('transaction_read_only'), current_setting('statement_timeout'), \
-    current_setting('lock_timeout')";
+/// `SHOW` is a command, not a function call, so no object in the user's `search_path` can shadow it.
+const SETTINGS_SHOW: &str = "SHOW standard_conforming_strings; SHOW transaction_read_only; \
+    SHOW statement_timeout; SHOW lock_timeout";
+/// Our own checks inside the user's transaction run with this path, so a function or operator planted
+/// in a schema the user searches (e.g. `public.obj_description`) cannot run in their place.
+const PINNED_SEARCH_PATH: &str = "SET LOCAL search_path = pg_catalog, pg_temp";
 
 /// User-defined code the statement might run that is marked volatile: functions and operators with a
 /// name the statement uses (aggregates judged by their support functions), and casts or domain checks
@@ -73,8 +83,9 @@ const VOLATILE_CHECK: &str = "\
       AND EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contypid = t.oid) \
     LIMIT 1";
 
-const ADVISORY_LOCKS: &str =
-    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()";
+/// Runs outside any transaction, so it is fully qualified instead of relying on a pinned path.
+const ADVISORY_LOCKS: &str = "SELECT pg_catalog.count(*) FROM pg_catalog.pg_locks \
+    WHERE locktype OPERATOR(pg_catalog.=) 'advisory' AND pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid()";
 
 const PRIVILEGES: &str = "\
     SELECT r.rolsuper, \
@@ -149,11 +160,39 @@ pub struct Session {
     tls: Tls,
     /// A cancel request is only sent while a user statement is running.
     running: AtomicBool,
+    /// Bumped by every cancel. A statement that was waiting (for the client lock, or in its setup)
+    /// when the user pressed Stop sees a changed value and never starts.
+    cancel_epoch: AtomicU64,
+    /// Second, always read-only connection for schema browsing (ADR-0014), opened on first use. It never
+    /// touches the user's session, transaction or locks. Its config holds the password in memory only.
+    meta_config: Config,
+    meta: Mutex<Option<Client>>,
     /// Set by [`Sessions::close`]; checked after taking the client lock and again right before the user
     /// statement starts, so nothing queued or in setup runs after a disconnect or a connection edit.
     closed: AtomicBool,
     server_version: String,
     warnings: Vec<SessionWarning>,
+}
+
+async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
+    // The connection task ends when the client is dropped or the server goes away; errors surface on
+    // the next query.
+    Ok(match tls {
+        Tls::None => {
+            let (client, connection) = cfg.connect(NoTls).await?;
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            client
+        }
+        Tls::Native(connector) => {
+            let (client, connection) = cfg.connect(connector.clone()).await?;
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            client
+        }
+    })
 }
 
 fn is_loopback(host: &str) -> bool {
@@ -181,24 +220,17 @@ impl Session {
 
         // Anything off this machine needs TLS with a verified certificate (ADR-0011). Custom CAs and
         // SSH tunnels arrive in phase 2.
-        let (client, tls) = if is_loopback(&conn.host) {
-            let (client, connection) = cfg.connect(NoTls).await?;
-            tokio::spawn(async move {
-                // Ends when the client is dropped or the server goes away; errors surface on the next query.
-                let _ = connection.await;
-            });
-            (client, Tls::None)
+        let tls = if is_loopback(&conn.host) {
+            Tls::None
         } else {
             cfg.ssl_mode(SslMode::Require);
-            let connector = native_tls::TlsConnector::new()
-                .map(MakeTlsConnector::new)
-                .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?;
-            let (client, connection) = cfg.connect(connector.clone()).await?;
-            tokio::spawn(async move {
-                let _ = connection.await;
-            });
-            (client, Tls::Native(connector))
+            native_tls::TlsConnector::new()
+                .map(|c| Tls::Native(MakeTlsConnector::new(c)))
+                .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?
         };
+        let mut client = open_client(&cfg, &tls).await?;
+        let mut meta_config = cfg.clone();
+        meta_config.application_name("SocViewer (schema)");
 
         // Session-level defaults too, so a server or role default cannot leave them off.
         let session_setup = match mode {
@@ -213,7 +245,7 @@ impl Session {
         client.batch_execute(&session_setup).await?;
         let server_version = client.query_one("SHOW server_version", &[]).await?.get(0);
         let warnings = match mode {
-            Mode::ReadOnly => privilege_warnings(&client).await?,
+            Mode::ReadOnly => privilege_warnings(&mut client).await?,
             Mode::ReadWrite => Vec::new(),
         };
 
@@ -223,6 +255,9 @@ impl Session {
             client: Mutex::new(Some(client)),
             tls,
             running: AtomicBool::new(false),
+            cancel_epoch: AtomicU64::new(0),
+            meta_config,
+            meta: Mutex::new(None),
             closed: AtomicBool::new(false),
             server_version,
             warnings,
@@ -258,14 +293,20 @@ impl Session {
     /// directly to prove the database rejects writes even when the classifier is bypassed.
     async fn run(&self, statement: Statement, sql: &str) -> AppResult<QueryResult> {
         let text = statement.text(sql).to_owned();
+        // Read before waiting for the lock: a Stop pressed while this statement is queued cancels it.
+        let epoch = self.cancel_epoch.load(Ordering::SeqCst);
         let mut guard = self.client.lock().await;
         if self.closed.load(Ordering::SeqCst) {
             *guard = None;
         }
         let client = guard.as_mut().ok_or(AppError::NotConnected)?;
+        if self.cancel_epoch.load(Ordering::SeqCst) != epoch {
+            return Err(AppError::Cancelled);
+        }
+        let flags = self.flags(epoch);
         match self.mode {
             Mode::ReadOnly => {
-                let result = run_read_only(client, statement, &text, &self.flags()).await;
+                let result = run_read_only(client, statement, &text, &flags).await;
                 if result.is_err() {
                     // The transaction may still be open (e.g. a cancel hit BEGIN). If we cannot get back
                     // to a known state, close the session rather than run anything else in it.
@@ -293,20 +334,71 @@ impl Session {
                         .await?;
                     verify_settings(&*client, false).await?;
                 }
-                with_running(&self.flags(), fetch_all(&*client, statement, &text)).await
+                with_running(&flags, fetch_all(&*client, statement, &text)).await
             }
         }
     }
 
-    fn flags(&self) -> Flags<'_> {
+    /// Runs one of our own catalog queries (never user SQL, so no classifier) on the metadata connection,
+    /// inside a `READ ONLY` transaction with a pinned `search_path`, always rolled back.
+    async fn catalog_query(
+        &self,
+        sql: &'static str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> AppResult<Vec<Row>> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(AppError::NotConnected);
+        }
+        let mut guard = self.meta.lock().await;
+        if guard.as_ref().is_none_or(|c| c.is_closed()) {
+            *guard = Some(self.open_meta().await?);
+        }
+        let client = guard.as_mut().expect("opened above");
+        let result = async {
+            let tx = client.build_transaction().read_only(true).start().await?;
+            tx.batch_execute(&format!(
+                "{PINNED_SEARCH_PATH}; SET LOCAL statement_timeout = '{CATALOG_STATEMENT_TIMEOUT}'; \
+                 SET LOCAL lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'"
+            ))
+            .await?;
+            let rows = tx.query(sql, params).await?;
+            tx.rollback().await?;
+            Ok::<_, AppError>(rows)
+        }
+        .await;
+        // Unknown transaction state: drop the connection; the next catalog query opens a new one.
+        if result.is_err() && client.batch_execute("ROLLBACK").await.is_err() {
+            *guard = None;
+        }
+        result
+    }
+
+    async fn open_meta(&self) -> AppResult<Client> {
+        let client = open_client(&self.meta_config, &self.tls).await?;
+        client
+            .batch_execute(&format!(
+                "SET default_transaction_read_only = on; SET standard_conforming_strings = on; \
+                 SET search_path = pg_catalog, pg_temp; SET statement_timeout = '{CATALOG_STATEMENT_TIMEOUT}'; \
+                 SET lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'; \
+                 SET idle_in_transaction_session_timeout = '{READ_ONLY_IDLE_IN_TX_TIMEOUT}'"
+            ))
+            .await?;
+        Ok(client)
+    }
+
+    fn flags(&self, epoch: u64) -> Flags<'_> {
         Flags {
             running: &self.running,
             closed: &self.closed,
+            cancel_epoch: &self.cancel_epoch,
+            epoch,
         }
     }
 
-    /// Cancels the user statement that is running right now, if any.
+    /// Cancels the user statement that is running right now, and any that is waiting to start.
     pub async fn cancel(&self) -> AppResult<()> {
+        // Bump first, then look at `running`; `with_running` does the opposite order (SeqCst).
+        self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
         if !self.running.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -332,8 +424,16 @@ async fn run_read_only(
          SET LOCAL lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'"
     ))
     .await?;
+    // Our checks run with a pinned path; the user's statement then runs with the user's own path.
+    let user_path = show(&tx, "SHOW search_path").await?;
+    tx.batch_execute(PINNED_SEARCH_PATH).await?;
     verify_settings(&tx, true).await?;
     check_volatile(&tx, &statement).await?;
+    tx.execute(
+        "SELECT pg_catalog.set_config('search_path', $1, true)",
+        &[&user_path],
+    )
+    .await?;
     let result = with_running(flags, fetch_portal(&tx, statement, text)).await?;
     // Always roll back: the statement was a read, and this also discards session changes such as
     // `set_config(..., false)`.
@@ -344,6 +444,9 @@ async fn run_read_only(
 struct Flags<'a> {
     running: &'a AtomicBool,
     closed: &'a AtomicBool,
+    cancel_epoch: &'a AtomicU64,
+    /// `cancel_epoch` when the statement was submitted.
+    epoch: u64,
 }
 
 /// Marks the user statement as running (so a cancel reaches it), unless the session was closed. Paired
@@ -352,6 +455,8 @@ async fn with_running<T>(flags: &Flags<'_>, f: impl Future<Output = AppResult<T>
     flags.running.store(true, Ordering::SeqCst);
     let out = if flags.closed.load(Ordering::SeqCst) {
         Err(AppError::NotConnected)
+    } else if flags.cancel_epoch.load(Ordering::SeqCst) != flags.epoch {
+        Err(AppError::Cancelled)
     } else {
         f.await
     };
@@ -362,9 +467,9 @@ async fn with_running<T>(flags: &Flags<'_>, f: impl Future<Output = AppResult<T>
 /// The classifier parses with `standard_conforming_strings = on`; if the server disagreed, a string
 /// literal could end somewhere else and hide SQL from layer 2 (ADR-0010).
 async fn verify_settings(client: &impl GenericClient, read_only: bool) -> AppResult<()> {
-    let row = client.query_one(SETTINGS_CHECK, &[]).await?;
-    let get = |i: usize| -> String { row.get(i) };
-    let (scs, ro, timeout, lock_timeout) = (get(0), get(1), get(2), get(3));
+    let values = show_all(client, SETTINGS_SHOW).await?;
+    let [scs, ro, timeout, lock_timeout] = <[String; 4]>::try_from(values)
+        .map_err(|_| AppError::UnsafeSession("could not read the session settings".into()))?;
     if scs != "on" {
         return Err(AppError::UnsafeSession(format!(
             "standard_conforming_strings is {scs}"
@@ -386,6 +491,26 @@ async fn verify_settings(client: &impl GenericClient, read_only: bool) -> AppRes
         }
     }
     Ok(())
+}
+
+/// Values of one or more `SHOW` commands, in order.
+async fn show_all(client: &impl GenericClient, commands: &str) -> AppResult<Vec<String>> {
+    Ok(client
+        .simple_query(commands)
+        .await?
+        .into_iter()
+        .filter_map(|m| match m {
+            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+            _ => None,
+        })
+        .collect())
+}
+
+async fn show(client: &impl GenericClient, command: &str) -> AppResult<String> {
+    show_all(client, command)
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::UnsafeSession(format!("no value for {command}")))
 }
 
 /// A volatile user or extension function can do anything a built-in can (`pg_terminate_backend`,
@@ -411,15 +536,18 @@ async fn advisory_lock_check(client: &Client) -> AppResult<Option<AppError>> {
         return Ok(None);
     }
     client
-        .batch_execute("SELECT pg_advisory_unlock_all()")
+        .batch_execute("SELECT pg_catalog.pg_advisory_unlock_all()")
         .await?;
     Ok(Some(AppError::UnsafeSession(
         "the statement took an advisory lock; it was released".into(),
     )))
 }
 
-async fn privilege_warnings(client: &Client) -> AppResult<Vec<SessionWarning>> {
-    let row = client.query_one(PRIVILEGES, &[]).await?;
+async fn privilege_warnings(client: &mut Client) -> AppResult<Vec<SessionWarning>> {
+    let tx = client.transaction().await?;
+    tx.batch_execute(PINNED_SEARCH_PATH).await?;
+    let row = tx.query_one(PRIVILEGES, &[]).await?;
+    tx.rollback().await?;
     Ok([
         SessionWarning::Superuser,
         SessionWarning::CanSignalBackends,

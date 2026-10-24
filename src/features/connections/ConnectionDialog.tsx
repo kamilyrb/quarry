@@ -104,6 +104,9 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
       setWorkspace(ws);
       // The backend closed the session on save; the next run reconnects with the new settings.
       useApp.getState().setSession(conn.id, null);
+      // Host or database may have changed: the cached schema no longer applies.
+      const { [conn.id]: _, ...schemas } = useApp.getState().schemas;
+      useApp.setState({ schemas });
       revealGroup(conn.group);
       selectConnection(conn.id);
       closeDialog();
