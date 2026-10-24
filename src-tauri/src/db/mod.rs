@@ -40,6 +40,8 @@ use value::Cell;
 
 /// Rows returned to the UI per query until paging lands with the result grid.
 pub const ROW_LIMIT: usize = 1000;
+/// Upper bound for a requested row limit: every row crosses IPC as JSON and lives in the webview.
+pub const MAX_ROW_LIMIT: usize = 100_000;
 /// Read-only sessions must not hold a snapshot, or queue behind a lock, on prod for long.
 const READ_ONLY_STATEMENT_TIMEOUT: &str = "300s";
 const READ_ONLY_LOCK_TIMEOUT: &str = "5s";
@@ -138,7 +140,7 @@ pub struct QueryResult {
     pub statement: Statement,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<serde_json::Value>>,
-    /// More rows exist than [`ROW_LIMIT`]; they were not fetched.
+    /// More rows exist than the row limit; they were not fetched.
     pub truncated: bool,
     /// Rows changed by a write, or rows returned by a read (unknown when truncated).
     pub rows_affected: Option<u64>,
@@ -274,8 +276,15 @@ impl Session {
         }
     }
 
-    /// Classifies `sql`, applies the read-only rules and runs the single statement it contains.
+    /// Test shorthand for [`Self::execute_with_limit`] with the default limit.
+    #[cfg(test)]
     pub async fn execute(&self, sql: &str) -> AppResult<QueryResult> {
+        self.execute_with_limit(sql, ROW_LIMIT).await
+    }
+
+    /// Classifies `sql`, applies the read-only rules and runs the single statement it contains,
+    /// returning at most `limit` rows (clamped to 1..=[`MAX_ROW_LIMIT`]).
+    pub async fn execute_with_limit(&self, sql: &str, limit: usize) -> AppResult<QueryResult> {
         let statements = match self.mode {
             Mode::ReadOnly => classifier::check_read_only(sql)?,
             Mode::ReadWrite => classifier::classify(sql)
@@ -286,12 +295,23 @@ impl Session {
             [one] => one.clone(),
             _ => return Err(AppError::MultipleStatements),
         };
-        self.run(statement, sql).await
+        self.run_with_limit(statement, sql, limit.clamp(1, MAX_ROW_LIMIT))
+            .await
     }
 
     /// Layers 3 and up on their own. Callers must have classified `statement` already; tests call this
     /// directly to prove the database rejects writes even when the classifier is bypassed.
+    #[cfg(test)]
     async fn run(&self, statement: Statement, sql: &str) -> AppResult<QueryResult> {
+        self.run_with_limit(statement, sql, ROW_LIMIT).await
+    }
+
+    async fn run_with_limit(
+        &self,
+        statement: Statement,
+        sql: &str,
+        limit: usize,
+    ) -> AppResult<QueryResult> {
         let text = statement.text(sql).to_owned();
         // Read before waiting for the lock: a Stop pressed while this statement is queued cancels it.
         let epoch = self.cancel_epoch.load(Ordering::SeqCst);
@@ -306,7 +326,7 @@ impl Session {
         let flags = self.flags(epoch);
         match self.mode {
             Mode::ReadOnly => {
-                let result = run_read_only(client, statement, &text, &flags).await;
+                let result = run_read_only(client, statement, &text, limit, &flags).await;
                 if result.is_err() {
                     // The transaction may still be open (e.g. a cancel hit BEGIN). If we cannot get back
                     // to a known state, close the session rather than run anything else in it.
@@ -334,7 +354,7 @@ impl Session {
                         .await?;
                     verify_settings(&*client, false).await?;
                 }
-                with_running(&flags, fetch_all(&*client, statement, &text)).await
+                with_running(&flags, fetch_all(&*client, statement, &text, limit)).await
             }
         }
     }
@@ -414,6 +434,7 @@ async fn run_read_only(
     client: &mut Client,
     statement: Statement,
     text: &str,
+    limit: usize,
     flags: &Flags<'_>,
 ) -> AppResult<QueryResult> {
     let tx = client.build_transaction().read_only(true).start().await?;
@@ -434,7 +455,7 @@ async fn run_read_only(
         &[&user_path],
     )
     .await?;
-    let result = with_running(flags, fetch_portal(&tx, statement, text)).await?;
+    let result = with_running(flags, fetch_portal(&tx, statement, text, limit)).await?;
     // Always roll back: the statement was a read, and this also discards session changes such as
     // `set_config(..., false)`.
     tx.rollback().await?;
@@ -579,19 +600,20 @@ fn cells(row: &tokio_postgres::Row) -> AppResult<Vec<serde_json::Value>> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Read-only path: a portal fetches at most `ROW_LIMIT + 1` rows, so the server stops there instead of
+/// Read-only path: a portal fetches at most `limit + 1` rows, so the server stops there instead of
 /// producing (and sending) the whole result.
 async fn fetch_portal(
     tx: &Transaction<'_>,
     statement: Statement,
     text: &str,
+    limit: usize,
 ) -> AppResult<QueryResult> {
     let started = Instant::now();
     let prepared = tx.prepare(text).await?;
     let portal = tx.bind(&prepared, &[]).await?;
-    let mut fetched = tx.query_portal(&portal, (ROW_LIMIT + 1) as i32).await?;
-    let truncated = fetched.len() > ROW_LIMIT;
-    fetched.truncate(ROW_LIMIT);
+    let mut fetched = tx.query_portal(&portal, (limit + 1) as i32).await?;
+    let truncated = fetched.len() > limit;
+    fetched.truncate(limit);
     let rows = fetched.iter().map(cells).collect::<AppResult<Vec<_>>>()?;
     Ok(QueryResult {
         statement,
@@ -605,7 +627,12 @@ async fn fetch_portal(
 
 /// Read-write path: no wrapping transaction, so writes, `VACUUM` and the user's own `BEGIN` behave as
 /// typed. The statement is still sent alone with the extended protocol.
-async fn fetch_all(client: &Client, statement: Statement, text: &str) -> AppResult<QueryResult> {
+async fn fetch_all(
+    client: &Client,
+    statement: Statement,
+    text: &str,
+    limit: usize,
+) -> AppResult<QueryResult> {
     let started = Instant::now();
     let prepared = client.prepare(text).await?;
     let stream = client
@@ -617,7 +644,7 @@ async fn fetch_all(client: &Client, statement: Statement, text: &str) -> AppResu
     let mut truncated = false;
     while let Some(row) = stream.next().await {
         let row = row?;
-        if rows.len() == ROW_LIMIT {
+        if rows.len() == limit {
             truncated = true;
             break;
         }

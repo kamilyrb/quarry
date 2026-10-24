@@ -128,12 +128,19 @@ pub async fn disconnect(sessions: State<'_, Sessions>, connection_id: String) ->
 }
 
 #[tauri::command]
+/// `row_limit` defaults to 1000 and is clamped to 100,000.
 pub async fn execute_query(
     sessions: State<'_, Sessions>,
     connection_id: String,
     sql: String,
+    row_limit: Option<u32>,
 ) -> AppResult<QueryResult> {
-    sessions.get(&connection_id).await?.execute(&sql).await
+    let limit = row_limit.map_or(crate::db::ROW_LIMIT, |n| n as usize);
+    sessions
+        .get(&connection_id)
+        .await?
+        .execute_with_limit(&sql, limit)
+        .await
 }
 
 /// Schemas, relations and functions for the explorer (read-only catalog queries).

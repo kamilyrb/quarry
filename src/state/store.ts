@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -16,6 +16,7 @@ export interface ConsoleTab {
   connectionId: string;
   title: string;
   sql: string;
+  rowLimit: number;
 }
 
 export interface LogLine {
@@ -26,6 +27,11 @@ export interface LogLine {
 
 /** Last run of a console tab. `mark` is a UTF-16 range in the editor to highlight. */
 export interface RunState {
+  /**
+   * What `result` came from (saved together with it), so "fetch more" re-runs exactly that statement.
+   * `mode` is the session mode it ran in: only read-only runs passed the backend's volatile check.
+   */
+  last: { text: string; range: { from: number; to: number }; statement: Statement; mode: SessionMode } | null;
   running: boolean;
   result: QueryResult | null;
   error: ApiError | null;
@@ -36,7 +42,7 @@ export interface RunState {
 
 export type Loadable<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; error: ApiError };
 
-export const emptyRun: RunState = { running: false, result: null, error: null, blocked: null, mark: null, log: [] };
+export const emptyRun: RunState = { last: null, running: false, result: null, error: null, blocked: null, mark: null, log: [] };
 
 export interface Snack {
   icon: string;
@@ -79,6 +85,7 @@ interface AppState {
   activateTab(id: string): void;
   closeTab(id: string): void;
   setTabSql(id: string, sql: string): void;
+  setTabLimit(id: string, rowLimit: number): void;
   setSession(connectionId: string, info: SessionInfo | null): void;
   updateRun(tabId: string, patch: Partial<RunState>, log?: Omit<LogLine, "at">): void;
   /** The open session, connecting first if needed (`fresh` reconnects). */
@@ -141,7 +148,7 @@ export const useApp = create<AppState>((set, get) => ({
       return;
     }
     const n = get().tabs.filter((t) => t.connectionId === connectionId).length;
-    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: "" };
+    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: "", rowLimit: 1000 };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
   },
   activateTab: (id) => {
@@ -158,6 +165,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ tabs: rest, runs: otherRuns, activeTabId: next?.id ?? null, activeConnectionId: next?.connectionId ?? get().activeConnectionId });
   },
   setTabSql: (id, sql) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, sql } : t)) }),
+  setTabLimit: (id, rowLimit) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, rowLimit } : t)) }),
   setSession: (connectionId, info) => {
     const { [connectionId]: _, ...rest } = get().sessions;
     set({ sessions: info ? { ...rest, [connectionId]: info } : rest });

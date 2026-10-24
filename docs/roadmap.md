@@ -26,14 +26,16 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
 - **Şema ağacı** (`src/features/explorer/SchemaTree.tsx`, `src-tauri/src/db/metadata.rs`, ADR-0014):
   şema → tablolar / view'lar / foreign / sequence / fonksiyonlar → kolonlar (PK/FK, tip, NULL'lanabilirlik), tahmini
   satır sayısı, çift tıkla `SELECT … LIMIT 100` konsolu. Katalog sorguları read-only oturumda READ ONLY transaction'da.
-- Testler: 59 Rust (27'si gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 34 frontend.
+- **Sonuç grid'i iyileştirmeleri** (ADR-0015): sorgu başına satır limiti (100 / 1.000 / 10.000 / 100.000),
+  kesilen okumalarda "daha yüksek limitle yeniden çalıştır" (yazmalarda yok), sabit ve sürüklenebilir kolon genişlikleri,
+  hücre / satır seçimi, ⌘C ile kopyalama (satır TSV).
+- Testler: 60 Rust (28'i gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+  yoksa atlanır) + 37 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Sonuç sayfalama (1000 satır sınırının ötesi), kolon boyutlandırma, hücre kopyalama.
-2. Write unlock akışı (süreli, sebep, audit log).
-3. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
-4. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+1. Write unlock akışı (süreli, sebep, audit log).
+2. Bağlantı / grup silme (prod bağlantısı silmek onay ister).
+3. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
 
 Not: Native uygulama gerçek PostgreSQL ile uçtan uca denendi (2026-10-24): bağlantı, keychain, read-only transaction,
 1000 satır sınırı, engellenen DELETE/SET, sunucu hatası. Tasarım sadeleştirme keşifleri

@@ -1,5 +1,6 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
+import { MAX_ROW_LIMIT } from "./types";
 import type { Api, ApiError, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
@@ -142,7 +143,7 @@ export function createMockApi(initial: Workspace = sample): Api {
     async disconnect(connectionId) {
       sessions.delete(connectionId);
     },
-    async executeQuery(connectionId, sql): Promise<QueryResult> {
+    async executeQuery(connectionId, sql, rowLimit = 1000): Promise<QueryResult> {
       const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
       const stmts = mockClassify(sql);
       if (stmts.length === 0) fail({ code: "empty_query", message: "nothing to run" });
@@ -160,7 +161,11 @@ export function createMockApi(initial: Workspace = sample): Api {
       if (statement.kind !== "read") {
         return { statement, columns: [], rows: [], truncated: false, rowsAffected: 1, durationMs: 3 };
       }
-      const rows = Array.from({ length: 25 }, (_, i) => [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, "2026-10-24 10:00:00+00"]);
+      // `users` has 2,500 rows so the row limit and "fetch more" can be tried.
+      const total = /\busers\b/i.test(sql) ? 2500 : 25;
+      const limit = Math.min(Math.max(1, rowLimit), MAX_ROW_LIMIT);
+      const rows = Array.from({ length: Math.min(total, limit) }, (_, i) =>
+        [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, i % 7 === 0 ? null : "2026-10-24 10:00:00+00"]);
       return {
         statement,
         columns: [
@@ -170,8 +175,8 @@ export function createMockApi(initial: Workspace = sample): Api {
           { name: "created_at", type: "timestamptz" },
         ],
         rows,
-        truncated: false,
-        rowsAffected: rows.length,
+        truncated: total > limit,
+        rowsAffected: total > limit ? null : rows.length,
         durationMs: 12,
       };
     },

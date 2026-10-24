@@ -172,5 +172,11 @@
   "schema.more": "{count} more not shown",
   "schema.openHint": "Double-click to open a console with SELECT … LIMIT 100",
   "schema.estimate": "Estimated rows (planner statistics)",
-  "console.error.cancelled": "Cancelled before it started"
+  "console.error.cancelled": "Cancelled before it started",
+  "console.limit": "Limit",
+  "console.fetchMore": "Run again with up to {count} rows",
+  "grid.resize": "Resize column (double-click to fit)",
+  "grid.copied.cell": "Cell copied",
+  "grid.copied.row": "Row copied as tab-separated values",
+  "console.raiseLimit": "Raise the limit and run again to see more."
 }

@@ -800,3 +800,41 @@ async fn planted_functions_in_search_path_never_run_in_our_checks() {
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
 }
+
+#[tokio::test]
+async fn row_limit_is_per_query_and_capped() {
+    let Some(s) = open(Environment::Prod, false).await else {
+        return;
+    };
+    let r = s
+        .execute_with_limit("SELECT g FROM generate_series(1, 300) g", 100)
+        .await
+        .unwrap();
+    assert_eq!((r.rows.len(), r.truncated), (100, true));
+    let r = s
+        .execute_with_limit("SELECT g FROM generate_series(1, 300) g", 10_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        (r.rows.len(), r.truncated, r.rows_affected),
+        (300, false, Some(300))
+    );
+    let r = s
+        .execute_with_limit("SELECT g FROM generate_series(1, 5) g", 0)
+        .await
+        .unwrap();
+    assert_eq!((r.rows.len(), r.truncated), (1, true), "0 is clamped to 1");
+    let r = s
+        .execute_with_limit("SELECT g FROM generate_series(1, 150000) g", usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!((r.rows.len(), r.truncated), (MAX_ROW_LIMIT, true));
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let r = rw
+        .execute_with_limit("SELECT g FROM generate_series(1, 300) g", 100)
+        .await
+        .unwrap();
+    assert_eq!((r.rows.len(), r.truncated), (100, true));
+}

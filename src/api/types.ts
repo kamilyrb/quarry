@@ -69,6 +69,10 @@ export interface Column {
 /** int8, numeric and money arrive as strings; unsupported types as "<typename>". */
 export type CellValue = null | boolean | number | string | CellValue[];
 
+/** Mirrors `MAX_ROW_LIMIT` in src-tauri/src/db/mod.rs. */
+export const MAX_ROW_LIMIT = 100_000;
+export const ROW_LIMITS = [100, 1000, 10_000, MAX_ROW_LIMIT] as const;
+
 export interface QueryResult {
   statement: Statement;
   columns: Column[];
@@ -160,7 +164,8 @@ export interface Api {
   testConnection(connection: Connection, password: string | null): Promise<SessionInfo>;
   connect(connectionId: string): Promise<SessionInfo>;
   disconnect(connectionId: string): Promise<void>;
-  executeQuery(connectionId: string, sql: string): Promise<QueryResult>;
+  /** At most `rowLimit` rows (default 1000, capped at MAX_ROW_LIMIT by the backend). */
+  executeQuery(connectionId: string, sql: string, rowLimit?: number): Promise<QueryResult>;
   cancelQuery(connectionId: string): Promise<void>;
   classifySql(sql: string): Promise<Statement[]>;
   /** Needs an open session (`connect`). */

@@ -1,7 +1,7 @@
 // SQL console (ADR-0013). Runs exactly one statement (the one under the cursor, or the selection).
 // The backend enforces every safety rule; this view blocks early, asks for confirmations and explains.
 import { useRef, useState } from "react";
-import { api, type ApiError, type Connection, type SessionInfo, type Statement } from "../../api";
+import { api, ROW_LIMITS, type ApiError, type Connection, type SessionInfo, type Statement } from "../../api";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
@@ -15,14 +15,15 @@ import {
 } from "./statements";
 
 interface Pending {
-  statement: EditorStatement;
+  statement: Statement;
   text: string;
   range: { from: number; to: number };
   reasons: ConfirmReason[];
+  limit: number;
 }
 
 export function Console({ tab, connection }: { tab: ConsoleTab; connection: Connection }) {
-  const { setTabSql, updateRun, openDialog } = useApp();
+  const { setTabSql, setTabLimit, updateRun, openDialog } = useApp();
   const run = useApp((s) => s.runs[tab.id]) ?? emptyRun;
   const session = useApp((s) => s.sessions[connection.id]) as SessionInfo | undefined;
   const editor = useRef<SqlEditorHandle>(null);
@@ -86,21 +87,24 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       return;
     }
     const reasons = confirmReasons(target, connection.env);
-    if (reasons.length) setPending({ statement: target, text: stmtText, range, reasons });
-    else void execute(stmtText, range);
+    if (reasons.length) setPending({ statement: target, text: stmtText, range, reasons, limit: tab.rowLimit });
+    else if (!useApp.getState().runs[tab.id]?.running) void execute(stmtText, range, target, tab.rowLimit);
   };
 
-  const execute = async (stmtText: string, range: { from: number; to: number }) => {
+  const execute = async (stmtText: string, range: { from: number; to: number }, statement: Statement, limit: number) => {
     mark(null);
     setPanel("results");
+    if (limit !== tab.rowLimit) setTabLimit(tab.id, limit);
     updateRun(tab.id, { running: true, error: null, blocked: null });
     try {
       // On `not_connected` the statement did not run; withSession reconnects once and retries.
-      const result = await useApp.getState().withSession(connection.id, () => api.executeQuery(connection.id, stmtText));
+      const result = await useApp.getState().withSession(connection.id, () => api.executeQuery(connection.id, stmtText, limit));
       const what = result.columns.length
         ? t("console.rows", { count: result.rows.length, more: result.truncated ? "+" : "" })
         : t("console.affected", { count: result.rowsAffected ?? 0 });
-      updateRun(tab.id, { running: false, result, error: null }, { level: "ok", text: `${what} · ${result.durationMs} ms` });
+      const ranIn = useApp.getState().sessions[connection.id]?.mode ?? mode;
+      updateRun(tab.id, { running: false, result, error: null, last: { text: stmtText, range, statement, mode: ranIn } },
+        { level: "ok", text: `${what} · ${result.durationMs} ms` });
     } catch (e) {
       fail(e as ApiError, range, stmtText);
     }
@@ -120,6 +124,27 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     } else {
       mark(range);
     }
+  };
+
+  /**
+   * Next larger limit to offer when a read was cut off. Only for reads that ran read-only, on a session
+   * that is still read-only: there the backend also checked for volatile functions, so running it again
+   * cannot repeat a side effect. On read-write sessions the user raises the limit and presses Run.
+   */
+  const fetchMore = (() => {
+    const r = run.result;
+    if (!r?.truncated || run.last?.statement.kind !== "read" || run.last.mode !== "read-only" || mode !== "read-only") return null;
+    return ROW_LIMITS.find((n) => n > r.rows.length) ?? null;
+  })();
+
+  /** Re-runs the last statement with a higher limit, through the same confirmation rules. */
+  const rerun = (limit: number) => {
+    const last = run.last;
+    if (!last || last.statement.kind !== "read" || last.mode !== "read-only" || mode !== "read-only") return;
+    if (preparing.current || pending || run.running) return;
+    const reasons = confirmReasons(last.statement, connection.env);
+    if (reasons.length) setPending({ text: last.text, range: last.range, statement: last.statement, reasons, limit });
+    else void execute(last.text, last.range, last.statement, limit);
   };
 
   const cancel = () => { void api.cancelQuery(connection.id).catch(() => {}); };
@@ -144,6 +169,10 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           onClick={() => openDialog({ kind: "connection", id: connection.id, group: connection.group })}>
           <Icon name="tune" />
         </button>
+        <label className="lbl" htmlFor={`limit-${tab.id}`}>{t("console.limit")}</label>
+        <select id={`limit-${tab.id}`} className="sel" value={tab.rowLimit} onChange={(e) => setTabLimit(tab.id, Number(e.target.value))}>
+          {ROW_LIMITS.map((n) => <option key={n} value={n}>{n.toLocaleString("en-US")}</option>)}
+        </select>
         <span className="sp" />
         {session && <span className="lbl">PostgreSQL {session.serverVersion}{session.encrypted ? " · TLS" : ""}</span>}
         <span className="chip" title={t(mode === "read-only" ? "console.mode.roHelp" : "console.mode.rwHelp")}>
@@ -184,7 +213,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       {pending && (
         <RiskConfirm connection={connection} statement={pending.statement} text={pending.text} reasons={pending.reasons}
           onCancel={() => setPending(null)}
-          onRun={() => { const p = pending; setPending(null); void execute(p.text, p.range); }} />
+          onRun={() => { const p = pending; setPending(null); void execute(p.text, p.range, p.statement, p.limit); }} />
       )}
     </section>
   );
@@ -221,7 +250,12 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     }
     return (
       <div className="on result">
-        {r.truncated && <div className="session-warn"><Icon name="info" small /><span>{t("console.truncated", { count: r.rows.length })}</span></div>}
+        {r.truncated && <div className="session-warn"><Icon name="info" small />
+          <span>{t("console.truncated", { count: r.rows.length.toLocaleString("en-US") })}</span>
+          {fetchMore !== null
+            ? <button className="linkish" onClick={() => rerun(fetchMore)}>{t("console.fetchMore", { count: fetchMore.toLocaleString("en-US") })}</button>
+            : <span className="muted">{t("console.raiseLimit")}</span>}
+        </div>}
         <ResultGrid columns={r.columns} rows={r.rows} />
       </div>
     );
