@@ -64,7 +64,7 @@ export function DangerStrip() {
 
 const RAIL: { id: Rail; icon: string; label: MessageKey; planned?: boolean }[] = [
   { id: "explorer", icon: "account_tree", label: "rail.explorer" },
-  { id: "saved", icon: "bookmark", label: "rail.saved", planned: true },
+  { id: "saved", icon: "bookmark", label: "rail.saved" },
   { id: "history", icon: "history", label: "rail.history" },
   { id: "diagram", icon: "schema", label: "rail.diagram" },
   { id: "dashboards", icon: "dashboard", label: "rail.dashboards", planned: true },

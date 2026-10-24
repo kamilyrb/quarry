@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, Health, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -126,6 +126,17 @@ export function createMockApi(initial: Workspace = sample): Api {
     return structuredClone(ws);
   };
   const history: HistoryEntry[] = [];
+  const stamp = new Date().toISOString();
+  let saved: SavedQuery[] = [
+    { id: "s1", name: "Refunds in the last 24h", folder: "Support", description: "Orders refunded since yesterday",
+      sql: "SELECT o.id, u.email, o.total\nFROM orders o\nJOIN users u ON u.id = o.user_id\nWHERE o.status = 'refunded'\n  AND o.created_at > now() - interval '1 day';",
+      kind: "read", connectionId: "prod", created: stamp, updated: stamp },
+    { id: "s2", name: "Orders of a user", folder: "Support", description: null,
+      sql: "SELECT * FROM orders WHERE user_id = :user_id AND created_at >= :since ORDER BY created_at DESC;",
+      kind: "read", connectionId: null, created: stamp, updated: stamp },
+    { id: "s3", name: "Close a stuck order", folder: "Ops/Fixes", description: "Needs a write unlock on production",
+      sql: "UPDATE orders SET status = 'closed' WHERE id = :order_id;", kind: "write", connectionId: "prod", created: stamp, updated: stamp },
+  ];
   const audit: AuditRecord[] = [];
   const auditLine = (connectionId: string) => {
     const c = ws.connections.find((x) => x.id === connectionId)!;
@@ -361,6 +372,28 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async readAuditLog(limit = 500) {
       return structuredClone(audit.slice(0, limit));
+    },
+    async listSavedQueries() {
+      const key = (q: SavedQuery) => `${q.folder.toLowerCase()}\u0000${q.name.toLowerCase()}`;
+      return structuredClone([...saved].sort((a, b) => key(a).localeCompare(key(b))));
+    },
+    async saveQuery(input) {
+      const name = input.name.trim();
+      const folder = input.folder.split("/").map((p) => p.trim()).filter(Boolean).join("/");
+      if (!name) fail({ code: "invalid", message: "a saved query needs a name" });
+      if (!input.sql.trim()) fail({ code: "invalid", message: "there is no SQL to save" });
+      if (saved.some((q) => q.id !== input.id && q.folder === folder && q.name.toLowerCase() === name.toLowerCase())) {
+        fail({ code: "invalid", message: `a saved query named '${name}' already exists in this folder` });
+      }
+      const now = new Date().toISOString();
+      const prev = input.id ? saved.find((q) => q.id === input.id) ?? fail({ code: "invalid", message: "that saved query no longer exists" }) : null;
+      const q: SavedQuery = { id: prev?.id ?? crypto.randomUUID(), name, folder, description: input.description?.trim() || null, sql: input.sql,
+        kind: input.kind, connectionId: input.connectionId, created: prev?.created ?? now, updated: now };
+      saved = prev ? saved.map((x) => (x.id === q.id ? q : x)) : [...saved, q];
+      return structuredClone(q);
+    },
+    async deleteSavedQuery(id) {
+      saved = saved.filter((q) => q.id !== id);
     },
 
     async cancelQuery() {},

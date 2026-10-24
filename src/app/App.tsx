@@ -7,6 +7,9 @@ import { DiagramView } from "../features/diagram/DiagramView";
 import { DiagramPanel } from "../features/diagram/DiagramPanel";
 import { HealthView } from "../features/health/HealthView";
 import { InsightsPanel } from "../features/health/InsightsPanel";
+import { SavedPanel } from "../features/saved/SavedPanel";
+import { SaveQueryDialog } from "../features/saved/SaveQueryDialog";
+import { OpenSavedDialog } from "../features/saved/OpenSavedDialog";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
@@ -46,7 +49,7 @@ export default function App() {
       <DangerStrip />
       <div className="body" style={{ gridTemplateColumns: "72px 300px 1fr" }}>
         <NavRail />
-        {rail === "history" ? <HistoryPanel /> : rail === "diagram" ? <DiagramPanel /> : rail === "insights" ? <InsightsPanel /> : <Explorer />}
+        {rail === "history" ? <HistoryPanel /> : rail === "diagram" ? <DiagramPanel /> : rail === "insights" ? <InsightsPanel /> : rail === "saved" ? <SavedPanel /> : <Explorer />}
         <Main />
       </div>
       <StatusBar />
@@ -84,11 +87,19 @@ function Dialogs() {
   const workspace = useApp((s) => s.workspace);
   if (dialog?.kind === "group") return <GroupDialog key={dialog.id ?? "new"} id={dialog.id} parent={dialog.parent} />;
   if (dialog?.kind === "connection") return <ConnectionDialog key={dialog.id ?? "new"} id={dialog.id} group={dialog.group} />;
+  if (dialog?.kind === "save-query") return <SaveQueryDialog key={dialog.id ?? "new"} sql={dialog.sql} connectionId={dialog.connectionId} id={dialog.id} tabId={dialog.tabId} />;
+  if (dialog?.kind === "open-saved") return <OpenSaved id={dialog.id} />;
   if (dialog?.kind === "unlock") {
     const c = workspace.connections.find((x) => x.id === dialog.connectionId);
     return c ? <UnlockDialog connection={c} /> : null;
   }
   return null;
+}
+
+function OpenSaved({ id }: { id: string }) {
+  const saved = useApp((s) => s.saved);
+  const q = saved?.status === "ready" ? saved.data.find((x) => x.id === id) : undefined;
+  return q ? <OpenSavedDialog query={q} /> : null;
 }
 
 function ConnectionOverview() {

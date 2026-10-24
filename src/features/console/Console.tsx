@@ -155,6 +155,16 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
 
   const cancel = () => { void api.cancelQuery(connection.id).catch(() => {}); };
 
+  /** Saves the selection, or the whole editor (ADR-0022); a console opened from a saved query updates it. */
+  const save = () => {
+    const view = editor.current?.view();
+    if (!view) return;
+    const sel = view.state.selection.main;
+    const text = (sel.empty ? view.state.doc.toString() : view.state.sliceDoc(sel.from, sel.to)).trim();
+    if (!text) return;
+    openDialog({ kind: "save-query", sql: text, connectionId: connection.id, id: tab.savedId ?? null, tabId: tab.id });
+  };
+
   const info = run.result
     ? `${run.result.columns.length ? t("console.rows", { count: run.result.rows.length, more: run.result.truncated ? "+" : "" }) : t("console.affected", { count: run.result.rowsAffected ?? 0 })} · ${run.result.durationMs} ms`
     : "";
@@ -171,6 +181,9 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           <Icon name="stop_circle" />
         </button>
         <span className="div" />
+        <button className="icon-btn" title={`${t(tab.savedId ? "saved.saveChanges" : "saved.save")} (⌘S)`} aria-label={t("saved.save")} onClick={save}>
+          <Icon name={tab.savedId ? "bookmark" : "bookmark_add"} />
+        </button>
         <button className="icon-btn" title={t("common.edit")} aria-label={t("common.edit")}
           onClick={() => openDialog({ kind: "connection", id: connection.id, group: connection.group })}>
           <Icon name="tune" />
@@ -198,7 +211,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       </header>
       <div className="code cm-code">
         <SqlEditor ref={editor} tabId={tab.id} initial={tab.sql} placeholderText={t("console.placeholder")}
-          onChange={(sql) => setTabSql(tab.id, sql)} onRun={start} />
+          onChange={(sql) => setTabSql(tab.id, sql)} onRun={start} onSave={save} />
       </div>
       <div className="splitter" />
       <div className="panel">

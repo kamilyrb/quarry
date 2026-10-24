@@ -254,6 +254,32 @@ export interface Health {
   xminHolders: XminHolder[];
 }
 
+// Mirrors src-tauri/src/history/saved.rs (ADR-0022).
+export interface SavedQuery {
+  id: string;
+  name: string;
+  /** "" for the top level; "/" nests. */
+  folder: string;
+  description: string | null;
+  sql: string;
+  /** A label (read / write / ddl / mixed …) worked out when saving; running checks everything again. */
+  kind: string | null;
+  connectionId: string | null;
+  created: string;
+  updated: string;
+}
+
+export interface SavedQueryInput {
+  /** null creates a new one. */
+  id: string | null;
+  name: string;
+  folder: string;
+  description: string | null;
+  sql: string;
+  kind: string | null;
+  connectionId: string | null;
+}
+
 // Mirrors src-tauri/src/history.rs (ADR-0018).
 export type HistoryOutcome = "ok" | "error" | "blocked" | "cancelled";
 
@@ -386,6 +412,10 @@ export interface Api {
   /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */
   listHistory(query?: HistoryQuery): Promise<HistoryEntry[]>;
   clearHistory(): Promise<void>;
+  listSavedQueries(): Promise<SavedQuery[]>;
+  /** Creates or updates; names are unique per folder. Never runs anything. */
+  saveQuery(query: SavedQueryInput): Promise<SavedQuery>;
+  deleteSavedQuery(id: string): Promise<void>;
   /** The newest audit events, newest first (default 500). */
   readAuditLog(limit?: number): Promise<AuditLine[]>;
 }

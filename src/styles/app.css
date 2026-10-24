@@ -142,6 +142,18 @@ button { font: inherit; color: inherit; }
 .chip.danger { color: var(--error); border-color: var(--error); }
 .chip:disabled { opacity: .45; cursor: default; }
 
+/* saved queries */
+.saved-li .r { display: flex; align-items: center; gap: 4px; }
+.saved-li .acts { display: none; } .saved-li:hover .acts, .saved-li:focus-within .acts { display: inline-flex; align-items: center; gap: 2px; }
+.saved-li .acts .icon-btn { width: 24px; height: 24px; }
+.kind-tag { font: 700 10px var(--font); letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--outline-var); color: var(--on-surface-var); }
+.kind-tag.danger { color: var(--error); border-color: var(--error); }
+.sq-preview { margin: 12px 0 8px; padding: 10px 12px; max-height: 180px; overflow: auto; border-radius: 8px; background: var(--surface-low);
+  border: 1px solid var(--outline-var); font: 12px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.param-field { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+.param-field .tf label { font-family: var(--mono); }
+.null-toggle { display: flex; align-items: center; gap: 4px; font-size: 12px; height: 44px; color: var(--on-surface-var); cursor: pointer; }
+
 /* planned feature cards */
 .plan-card { margin: 8px 12px; padding: 12px 14px; border-radius: 12px; background: var(--surface-c); border: 1px dashed var(--outline-var); }
 .plan-card b { display: flex; align-items: center; gap: 8px; } .plan-card p { margin: 4px 0 0 28px; color: var(--on-surface-var); font-size: 12px; }

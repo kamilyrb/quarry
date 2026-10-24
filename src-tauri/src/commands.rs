@@ -13,7 +13,7 @@ use crate::db::{
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
-use crate::history::{History, HistoryEntry};
+use crate::history::{History, HistoryEntry, SavedQuery, SavedQueryInput};
 use crate::secrets::SecretStore;
 use crate::workspace::WorkspaceStore;
 
@@ -277,6 +277,22 @@ pub fn list_history(
 #[tauri::command]
 pub fn clear_history(history: State<'_, History>) -> AppResult<()> {
     history.clear()
+}
+
+#[tauri::command]
+pub fn list_saved_queries(history: State<'_, History>) -> AppResult<Vec<SavedQuery>> {
+    history.saved_queries()
+}
+
+/// Creates (no `id`) or updates a saved query (ADR-0022). Saving never runs anything.
+#[tauri::command]
+pub fn save_query(history: State<'_, History>, query: SavedQueryInput) -> AppResult<SavedQuery> {
+    history.save_query(query)
+}
+
+#[tauri::command]
+pub fn delete_saved_query(history: State<'_, History>, id: String) -> AppResult<()> {
+    history.delete_saved_query(&id)
 }
 
 /// The newest audit events, newest first (read-only view of the log, ADR-0016).

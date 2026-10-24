@@ -53,7 +53,7 @@ const markField = StateField.define({
 
 const states = new Map<string, EditorState>();
 /** A saved EditorState outlives the component, so its extensions look callbacks up by tab id. */
-const handlers = new Map<string, { onChange(sql: string): void; onRun(): void }>();
+const handlers = new Map<string, { onChange(sql: string): void; onRun(): void; onSave(): void }>();
 
 export function forgetEditorState(tabId: string) {
   states.delete(tabId);
@@ -71,12 +71,13 @@ interface Props {
   placeholderText: string;
   onChange(sql: string): void;
   onRun(): void;
+  onSave(): void;
 }
 
-export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({ tabId, initial, placeholderText, onChange, onRun }, ref) {
+export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({ tabId, initial, placeholderText, onChange, onRun, onSave }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  handlers.set(tabId, { onChange, onRun });
+  handlers.set(tabId, { onChange, onRun, onSave });
 
   useImperativeHandle(ref, () => ({
     view: () => view.current,
@@ -90,6 +91,7 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({
       syntaxHighlighting(highlight), theme, markField, placeholder(placeholderText),
       keymap.of([
         { key: "Mod-Enter", preventDefault: true, run: () => { handlers.get(tabId)?.onRun(); return true; } },
+        { key: "Mod-s", preventDefault: true, run: () => { handlers.get(tabId)?.onSave(); return true; } },
         ...defaultKeymap, ...historyKeymap, indentWithTab,
       ]),
       EditorView.updateListener.of((u) => { if (u.docChanged) handlers.get(tabId)?.onChange(u.state.doc.toString()); }),

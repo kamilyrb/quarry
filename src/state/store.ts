@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type Health, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type Health, type SavedQuery, type SavedQueryInput, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -10,6 +10,9 @@ export type DialogState =
   | { kind: "group"; id: string | null; parent: string | null }
   | { kind: "connection"; id: string | null; group: string | null }
   | { kind: "unlock"; connectionId: string }
+  /** Save a console's SQL (`id` updates that saved query). */
+  | { kind: "save-query"; sql: string; connectionId: string | null; id: string | null; tabId?: string }
+  | { kind: "open-saved"; id: string }
   | null;
 
 export interface ConsoleTab {
@@ -18,6 +21,8 @@ export interface ConsoleTab {
   kind?: "console" | "structure" | "diagram" | "health";
   relation?: { oid: number; schema: string; name: string };
   schema?: string;
+  /** The saved query this console was opened from, so saving updates it. */
+  savedId?: string;
   connectionId: string;
   title: string;
   sql: string;
@@ -85,6 +90,7 @@ interface AppState {
   graphs: Record<string, Loadable<SchemaGraph>>;
   /** Keyed by connection id. */
   health: Record<string, HealthState>;
+  saved: Loadable<SavedQuery[]> | null;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -97,7 +103,11 @@ interface AppState {
   /** Opens every group above `groupId`, so a new connection is visible. */
   revealGroup(groupId: string): void;
   /** Focuses the connection's console tab, opening one if it has none. With `sql`, always a new tab holding it. */
-  openConsole(connectionId: string, opts?: { forceNew?: boolean; sql?: string }): void;
+  openConsole(connectionId: string, opts?: { forceNew?: boolean; sql?: string; savedId?: string; title?: string }): void;
+  loadSaved(): Promise<void>;
+  /** Saves and reloads the list; rejects with the backend's error. */
+  saveQuery(input: SavedQueryInput): Promise<SavedQuery>;
+  deleteSaved(id: string): Promise<void>;
   /** Focuses the relation's structure tab, opening one if needed. */
   openStructure(connectionId: string, relation: { oid: number; schema: string; name: string }): void;
   loadDetails(connectionId: string, relation: number, force?: boolean): Promise<void>;
@@ -155,6 +165,7 @@ export const useApp = create<AppState>((set, get) => ({
   details: {},
   graphs: {},
   health: {},
+  saved: null,
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -203,8 +214,28 @@ export const useApp = create<AppState>((set, get) => ({
       return;
     }
     const n = get().tabs.filter((t) => t.connectionId === connectionId && (t.kind ?? "console") === "console").length;
-    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: opts?.sql ?? "", rowLimit: 1000 };
+    const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: opts?.title ?? (n ? `console ${n + 1}` : "console"),
+      sql: opts?.sql ?? "", rowLimit: 1000, savedId: opts?.savedId };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  loadSaved: async () => {
+    if (get().saved?.status === "loading") return;
+    if (!get().saved) set({ saved: { status: "loading" } });
+    try {
+      set({ saved: { status: "ready", data: await api.listSavedQueries() } });
+    } catch (e) {
+      set({ saved: { status: "error", error: e as ApiError } });
+    }
+  },
+  saveQuery: async (input) => {
+    const q = await api.saveQuery(input);
+    await get().loadSaved();
+    return q;
+  },
+  deleteSaved: async (id) => {
+    await api.deleteSavedQuery(id);
+    set({ tabs: get().tabs.map((t) => (t.savedId === id ? { ...t, savedId: undefined } : t)) });
+    await get().loadSaved();
   },
   openStructure: (connectionId, relation) => {
     const existing = get().tabs.find((t) => t.kind === "structure" && t.connectionId === connectionId && t.relation?.oid === relation.oid);

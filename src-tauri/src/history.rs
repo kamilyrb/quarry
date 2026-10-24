@@ -99,7 +99,18 @@ CREATE TABLE IF NOT EXISTS query_history (
     runs INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS query_history_connection ON query_history (connection_id, id);
-PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS saved_queries (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    description TEXT,
+    sql TEXT NOT NULL,
+    kind TEXT,
+    connection_id TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+);
+PRAGMA user_version = 2;
 ";
 
 /// Whether statements on this connection are stored masked.
@@ -414,6 +425,9 @@ impl History {
         &self.path
     }
 }
+
+mod saved;
+pub use saved::{SavedQuery, SavedQueryInput};
 
 #[cfg(test)]
 mod tests;
