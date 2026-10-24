@@ -1,3 +1,4 @@
+mod audit;
 mod classifier;
 mod commands;
 mod db;
@@ -15,6 +16,9 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
             app.manage(db::Sessions::default());
+            app.manage(std::sync::Arc::new(audit::AuditLog::new(
+                &app.path().app_data_dir()?,
+            )));
             app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::CachedSecrets::new(
                 secrets::Keychain,
             )));
@@ -31,6 +35,8 @@ pub fn run() {
             commands::disconnect,
             commands::execute_query,
             commands::cancel_query,
+            commands::unlock_writes,
+            commands::lock_writes,
             commands::list_schema,
             commands::list_columns,
             commands::classify_sql,

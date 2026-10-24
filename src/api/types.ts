@@ -59,7 +59,12 @@ export interface SessionInfo {
   /** TLS is required for every non-loopback host. */
   encrypted: boolean;
   warnings: SessionWarning[];
+  /** RFC 3339 end of the current production write unlock (ADR-0016), or null. */
+  unlockedUntil: string | null;
 }
+
+/** Mirrors `UNLOCK_MINUTES` in src-tauri/src/db/mod.rs. */
+export const UNLOCK_MINUTES = [5, 10, 30] as const;
 
 export interface Column {
   name: string;
@@ -124,6 +129,8 @@ export type ApiErrorCode =
   | "invalid_workspace"
   | "invalid"
   | "keychain"
+  | "audit"
+  | "commit_unknown"
   | "not_connected"
   | "read_only_violation"
   | "parse_error"
@@ -164,8 +171,14 @@ export interface Api {
   testConnection(connection: Connection, password: string | null): Promise<SessionInfo>;
   connect(connectionId: string): Promise<SessionInfo>;
   disconnect(connectionId: string): Promise<void>;
-  /** At most `rowLimit` rows (default 1000, capped at MAX_ROW_LIMIT by the backend). */
-  executeQuery(connectionId: string, sql: string, rowLimit?: number): Promise<QueryResult>;
+  /**
+   * At most `rowLimit` rows (default 1000, capped at MAX_ROW_LIMIT by the backend). `confirmation` (the
+   * database name) is required for a write on an unlocked production session.
+   */
+  executeQuery(connectionId: string, sql: string, rowLimit?: number, confirmation?: string): Promise<QueryResult>;
+  /** Production only: reason required, `confirmation` = database name, minutes from UNLOCK_MINUTES. */
+  unlockWrites(connectionId: string, minutes: number, reason: string, confirmation: string): Promise<SessionInfo>;
+  lockWrites(connectionId: string): Promise<SessionInfo>;
   cancelQuery(connectionId: string): Promise<void>;
   classifySql(sql: string): Promise<Statement[]>;
   /** Needs an open session (`connect`). */

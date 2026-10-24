@@ -49,6 +49,13 @@ pub struct Statement {
     /// Type names the statement casts to (user casts and domain checks can run functions).
     #[serde(skip)]
     pub types: Vec<String>,
+    /// `COPY … FROM STDIN` / `TO STDOUT`: needs the COPY sub-protocol, which the executor does not speak.
+    #[serde(skip)]
+    pub copy_stdio: bool,
+    /// May carry a secret in a literal (role passwords, user mappings, servers, subscriptions); the
+    /// audit log stores it normalized (ADR-0016).
+    #[serde(skip)]
+    pub sensitive: bool,
 }
 
 impl Statement {
@@ -140,6 +147,18 @@ fn classify_raw(sql: &str, raw: &RawStmt) -> Result<Statement, ClassifyError> {
         functions: found.functions,
         operators: found.operators,
         types: found.types,
+        copy_stdio: matches!(node, NodeEnum::CopyStmt(c) if !c.is_program && c.filename.is_empty()),
+        sensitive: matches!(
+            node,
+            NodeEnum::CreateRoleStmt(_)
+                | NodeEnum::AlterRoleStmt(_)
+                | NodeEnum::CreateUserMappingStmt(_)
+                | NodeEnum::AlterUserMappingStmt(_)
+                | NodeEnum::CreateForeignServerStmt(_)
+                | NodeEnum::AlterForeignServerStmt(_)
+                | NodeEnum::CreateSubscriptionStmt(_)
+                | NodeEnum::AlterSubscriptionStmt(_)
+        ),
     })
 }
 

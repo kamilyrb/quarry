@@ -13,6 +13,12 @@ pub enum AppError {
     Invalid(String),
     #[error("keychain error: {0}")]
     Keychain(String),
+    /// The audit log could not be written, so the action was not performed (ADR-0016).
+    #[error("audit log unavailable: {0}")]
+    Audit(String),
+    /// The connection was lost during COMMIT: the write may or may not have been committed.
+    #[error("the connection was lost during COMMIT; check whether the change was applied: {0}")]
+    CommitUnknown(String),
     #[error("not connected")]
     NotConnected,
     #[error("{0}")]
@@ -49,6 +55,8 @@ impl AppError {
             AppError::Json(_) => "invalid_workspace",
             AppError::Invalid(_) => "invalid",
             AppError::Keychain(_) => "keychain",
+            AppError::Audit(_) => "audit",
+            AppError::CommitUnknown(_) => "commit_unknown",
             AppError::NotConnected => "not_connected",
             AppError::ReadOnly(_) => "read_only_violation",
             AppError::Parse(_) => "parse_error",

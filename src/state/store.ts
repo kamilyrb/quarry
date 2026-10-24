@@ -9,6 +9,7 @@ export type Theme = "dark" | "light";
 export type DialogState =
   | { kind: "group"; id: string | null; parent: string | null }
   | { kind: "connection"; id: string | null; group: string | null }
+  | { kind: "unlock"; connectionId: string }
   | null;
 
 export interface ConsoleTab {
@@ -100,7 +101,9 @@ interface AppState {
   setEnvFilter(env: Environment | "all"): void;
   toggleExpanded(key: string): void;
   toggleTheme(): void;
-  lock(id: string): void;
+  /** Ends a write unlock (backend first; the UI follows what it reports). */
+  lock(id: string): Promise<void>;
+  unlock(id: string, minutes: number, reason: string, confirmation: string): Promise<void>;
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -168,7 +171,13 @@ export const useApp = create<AppState>((set, get) => ({
   setTabLimit: (id, rowLimit) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, rowLimit } : t)) }),
   setSession: (connectionId, info) => {
     const { [connectionId]: _, ...rest } = get().sessions;
-    set({ sessions: info ? { ...rest, [connectionId]: info } : rest });
+    // Unlock state is whatever the backend last reported for this session.
+    const { [connectionId]: __, ...otherUnlocks } = get().unlocks;
+    const until = info?.unlockedUntil ? Date.parse(info.unlockedUntil) : null;
+    set({
+      sessions: info ? { ...rest, [connectionId]: info } : rest,
+      unlocks: until ? { ...otherUnlocks, [connectionId]: until } : otherUnlocks,
+    });
   },
   ensureSession: async (connectionId, fresh) => {
     const current = get().sessions[connectionId];
@@ -230,9 +239,11 @@ export const useApp = create<AppState>((set, get) => ({
     document.documentElement.dataset.theme = theme;
     set({ theme });
   },
-  lock: (id) => {
-    const { [id]: _, ...rest } = get().unlocks;
-    set({ unlocks: rest });
+  lock: async (id) => {
+    get().setSession(id, await api.lockWrites(id));
+  },
+  unlock: async (id, minutes, reason, confirmation) => {
+    get().setSession(id, await api.unlockWrites(id, minutes, reason, confirmation));
   },
 }));
 

@@ -53,6 +53,8 @@ fn as_read(sql: &str) -> Statement {
         functions: vec![],
         operators: vec![],
         types: vec![],
+        copy_stdio: false,
+        sensitive: false,
     }
 }
 
@@ -468,7 +470,7 @@ async fn disconnect_cancels_the_running_query() {
         return;
     };
     let sessions = Sessions::default();
-    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap().0;
     let runner = tokio::spawn(async move { s.execute("SELECT pg_sleep(30)").await });
     tokio::time::sleep(Duration::from_millis(300)).await;
     sessions.close("c").await;
@@ -490,7 +492,7 @@ async fn close_stops_queued_statements() {
         return;
     };
     let sessions = Sessions::default();
-    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap().0;
     let first = {
         let s = s.clone();
         tokio::spawn(async move { s.execute("SELECT pg_sleep(2)").await })
@@ -686,7 +688,7 @@ async fn catalog_queries_need_an_open_session() {
         return;
     };
     let sessions = Sessions::default();
-    let s = sessions.insert("c".into(), 0, s).await.unwrap();
+    let s = sessions.insert("c".into(), 0, s).await.unwrap().0;
     sessions.close("c").await;
     assert!(matches!(s.schema_tree().await, Err(AppError::NotConnected)));
 }
@@ -837,4 +839,393 @@ async fn row_limit_is_per_query_and_capped() {
         .await
         .unwrap();
     assert_eq!((r.rows.len(), r.truncated), (100, true));
+}
+
+mod unlock {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::audit::{AuditEvent, WriteOutcome};
+
+    struct Recorder(Mutex<Vec<AuditEvent>>, bool);
+    impl Recorder {
+        fn ok() -> Self {
+            Recorder(Mutex::new(vec![]), false)
+        }
+        fn failing() -> Self {
+            Recorder(Mutex::new(vec![]), true)
+        }
+        fn record(&self, e: AuditEvent) -> AppResult<()> {
+            if self.1 {
+                return Err(AppError::Audit("disk full".into()));
+            }
+            self.0.lock().unwrap().push(e);
+            Ok(())
+        }
+    }
+
+    async fn write(
+        s: &Session,
+        sql: &str,
+        confirmation: Option<&str>,
+        audit: &Recorder,
+    ) -> AppResult<QueryResult> {
+        let record = |e| audit.record(e);
+        s.execute_with(
+            sql,
+            ExecOptions {
+                limit: None,
+                confirmation,
+                audit: Some(&record),
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn unlock_rules() {
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let db = target().unwrap().0.database;
+        assert!(matches!(
+            prod.check_unlock(10, "wrong"),
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        assert!(matches!(
+            prod.check_unlock(7, &db),
+            Err(AppError::Invalid(_))
+        ));
+        assert!(prod.check_unlock(10, &db).is_ok());
+        let Some(dev) = open(Environment::Dev, false).await else {
+            return;
+        };
+        assert!(matches!(
+            dev.check_unlock(10, &db),
+            Err(AppError::Invalid(_))
+        ));
+        let Some(dev_ro) = open(Environment::Dev, true).await else {
+            return;
+        };
+        assert!(
+            matches!(dev_ro.check_unlock(10, &db), Err(AppError::Invalid(_))),
+            "unlock is prod-only"
+        );
+        assert!(prod.info("x").unlocked_until.is_none());
+    }
+
+    #[tokio::test]
+    async fn unlocked_writes_need_confirmation_and_audit_and_stay_single_statement() {
+        let Some(admin) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let db = target().unwrap().0.database;
+        admin
+            .execute("DROP TABLE IF EXISTS socviewer_unlock")
+            .await
+            .unwrap();
+        admin
+            .execute("CREATE TABLE socviewer_unlock (id int PRIMARY KEY, v text)")
+            .await
+            .unwrap();
+        let audit = Recorder::ok();
+        let insert = "INSERT INTO socviewer_unlock VALUES (1, 'a')";
+
+        // Locked: rejected by the classifier as before.
+        assert!(matches!(
+            write(&prod, insert, Some(&db), &audit).await,
+            Err(AppError::ReadOnly(_))
+        ));
+
+        prod.start_unlock(Duration::from_secs(60));
+        assert!(prod.info("x").unlocked_until.is_some());
+        // No / wrong confirmation, no audit, failing audit: nothing runs.
+        assert!(matches!(
+            write(&prod, insert, None, &audit).await,
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        assert!(matches!(
+            write(&prod, insert, Some("other"), &audit).await,
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        assert!(matches!(
+            prod.execute_with(
+                insert,
+                ExecOptions {
+                    confirmation: Some(&db),
+                    ..Default::default()
+                }
+            )
+            .await,
+            Err(AppError::Audit(_))
+        ));
+        assert!(matches!(
+            write(&prod, insert, Some(&db), &Recorder::failing()).await,
+            Err(AppError::Audit(_))
+        ));
+        assert_eq!(
+            scalar(&admin, "SELECT count(*) FROM socviewer_unlock").await,
+            json!("0")
+        );
+
+        // Confirmed and audited: runs and commits.
+        let r = write(&prod, insert, Some(&db), &audit).await.unwrap();
+        assert_eq!(r.rows_affected, Some(1));
+        let r = write(
+            &prod,
+            "UPDATE socviewer_unlock SET v = 'b'",
+            Some(&db),
+            &audit,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.rows_affected, Some(1));
+        assert_eq!(
+            scalar(&admin, "SELECT v FROM socviewer_unlock").await,
+            json!("b")
+        );
+        {
+            let events = audit.0.lock().unwrap();
+            assert!(matches!(events[0], AuditEvent::Write { .. }));
+            assert!(matches!(
+                events[1],
+                AuditEvent::WriteResult {
+                    outcome: WriteOutcome::Committed,
+                    rows_affected: Some(1),
+                    ..
+                }
+            ));
+        }
+        // A failing write is rolled back and audited as failed; the session keeps working.
+        assert!(
+            write(
+                &prod,
+                "INSERT INTO socviewer_unlock VALUES (1, 'dup')",
+                Some(&db),
+                &audit
+            )
+            .await
+            .is_err()
+        );
+        assert!(matches!(
+            audit.0.lock().unwrap().last(),
+            Some(AuditEvent::WriteResult {
+                outcome: WriteOutcome::Failed,
+                ..
+            })
+        ));
+        // Still forbidden while unlocked: transaction control and session commands.
+        for sql in [
+            "BEGIN",
+            "COMMIT",
+            "SET default_transaction_read_only = off",
+            "SET search_path = public",
+        ] {
+            assert!(
+                matches!(
+                    write(&prod, sql, Some(&db), &audit).await,
+                    Err(AppError::ReadOnly(_))
+                ),
+                "{sql}"
+            );
+        }
+        // Reads stay read-only; the session default is untouched.
+        assert_eq!(
+            scalar(&prod, "SHOW transaction_read_only").await,
+            json!("on")
+        );
+        assert_eq!(
+            scalar(&prod, "SHOW default_transaction_read_only").await,
+            json!("on")
+        );
+
+        // Lock: writes are rejected again.
+        assert!(prod.lock_writes());
+        assert!(matches!(
+            write(&prod, insert, Some(&db), &audit).await,
+            Err(AppError::ReadOnly(_))
+        ));
+        admin.execute("DROP TABLE socviewer_unlock").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unlock_expires_by_itself() {
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let db = target().unwrap().0.database;
+        let id = prod.start_unlock(Duration::from_millis(150));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(prod.info("x").unlocked_until.is_none());
+        let audit = Recorder::ok();
+        let ddl = "CREATE TABLE socviewer_should_not_exist2 (a int)";
+        assert!(matches!(
+            write(&prod, ddl, Some(&db), &audit).await,
+            Err(AppError::ReadOnly(_))
+        ));
+        assert!(
+            audit.0.lock().unwrap().is_empty(),
+            "nothing audited, nothing ran"
+        );
+        assert!(
+            prod.expire(id),
+            "the expiry timer still finds its unlock to record"
+        );
+        assert!(!prod.expire(id));
+    }
+
+    #[tokio::test]
+    async fn an_unlocked_write_leaves_no_session_state_behind() {
+        let Some(admin) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let db = target().unwrap().0.database;
+        let audit = Recorder::ok();
+        prod.start_unlock(Duration::from_secs(60));
+        let path_before = scalar(&prod, "SHOW search_path").await;
+        for sql in [
+            "SELECT set_config('default_transaction_read_only', 'off', false)",
+            "DO $$BEGIN PERFORM set_config('search_path', 'pg_temp, public', false); END$$",
+            "DO $$BEGIN SET idle_in_transaction_session_timeout = 0; END$$",
+            "DO $$BEGIN EXECUTE 'PREPARE rv_leak AS SELECT 1'; END$$",
+        ] {
+            write(&prod, sql, Some(&db), &audit)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+        assert_eq!(
+            scalar(&prod, "SHOW default_transaction_read_only").await,
+            json!("on")
+        );
+        assert_eq!(scalar(&prod, "SHOW search_path").await, path_before);
+        assert_eq!(
+            scalar(&prod, "SHOW idle_in_transaction_session_timeout").await,
+            json!("1min")
+        );
+        let prepared = "SELECT count(*) FROM pg_prepared_statements WHERE name = 'rv_leak'";
+        assert_eq!(scalar(&prod, prepared).await, json!("0"));
+        // A write that takes a session advisory lock is reported as committed, and the lock is gone.
+        admin
+            .execute("DROP TABLE IF EXISTS socviewer_adv")
+            .await
+            .unwrap();
+        admin
+            .execute("CREATE TABLE socviewer_adv (id int PRIMARY KEY, v int)")
+            .await
+            .unwrap();
+        admin
+            .execute("INSERT INTO socviewer_adv VALUES (1, 0)")
+            .await
+            .unwrap();
+        let sql =
+            "UPDATE socviewer_adv SET v = 7 WHERE id = 1 AND pg_advisory_lock(4244) IS NOT NULL";
+        let r = write(&prod, sql, Some(&db), &audit).await.unwrap();
+        assert_eq!(r.rows_affected, Some(1));
+        assert_eq!(
+            scalar(&admin, "SELECT v FROM socviewer_adv").await,
+            json!(7)
+        );
+        let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4244";
+        assert_eq!(scalar(&admin, held).await, json!("0"));
+        admin.execute("DROP TABLE socviewer_adv").await.unwrap();
+        // Cancel still reaches the new connection.
+        let s = Arc::new(prod);
+        let runner = {
+            let s = s.clone();
+            tokio::spawn(async move { s.execute("SELECT pg_sleep(30)").await })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.cancel().await.unwrap();
+        assert_eq!(sqlstate(runner.await.unwrap().unwrap_err()), "57014");
+    }
+
+    #[tokio::test]
+    async fn unlocked_writes_report_the_real_row_count_and_reject_copy() {
+        let Some(admin) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let db = target().unwrap().0.database;
+        let audit = Recorder::ok();
+        admin
+            .execute("DROP TABLE IF EXISTS socviewer_cnt")
+            .await
+            .unwrap();
+        admin
+            .execute("CREATE TABLE socviewer_cnt AS SELECT g AS id FROM generate_series(1, 50) g")
+            .await
+            .unwrap();
+        prod.start_unlock(Duration::from_secs(60));
+        let record = |e| audit.record(e);
+        let opts = ExecOptions {
+            limit: Some(1),
+            confirmation: Some(&db),
+            audit: Some(&record),
+        };
+        let r = prod
+            .execute_with("UPDATE socviewer_cnt SET id = id RETURNING id", opts)
+            .await
+            .unwrap();
+        assert_eq!(
+            (r.rows.len(), r.truncated, r.rows_affected),
+            (1, true, Some(50))
+        );
+        let e = write(
+            &prod,
+            "EXPLAIN ANALYZE DELETE FROM socviewer_cnt WHERE id = 5",
+            Some(&db),
+            &audit,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            e.rows_affected, None,
+            "EXPLAIN ANALYZE does not report changed rows"
+        );
+        for sql in [
+            "COPY socviewer_cnt FROM STDIN",
+            "COPY socviewer_cnt TO STDOUT",
+        ] {
+            assert!(
+                matches!(
+                    write(&prod, sql, Some(&db), &audit).await,
+                    Err(AppError::Invalid(_))
+                ),
+                "{sql}"
+            );
+            assert!(
+                matches!(admin.execute(sql).await, Err(AppError::Invalid(_))),
+                "{sql} on read-write"
+            );
+        }
+        assert_eq!(
+            scalar(&prod, "SELECT 1").await,
+            json!(1),
+            "the session survived"
+        );
+        admin.execute("DROP TABLE socviewer_cnt").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_wall_clock_also_ends_an_unlock() {
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        prod.start_unlock(Duration::from_secs(600));
+        // Simulate a laptop that slept past the end: monotonic time says 10 minutes left, wall time is over.
+        prod.age_unlock_wall_clock(Duration::from_secs(601));
+        assert!(prod.info("x").unlocked_until.is_none());
+        assert!(
+            !prod.lock_writes(),
+            "an expired unlock is left for the timer"
+        );
+    }
 }

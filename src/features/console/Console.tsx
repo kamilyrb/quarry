@@ -6,7 +6,8 @@ import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { opensReadOnly } from "../../safety/connection";
-import { envColor } from "../../safety/environment";
+import { envColor, isUnlocked } from "../../safety/environment";
+import { formatRemaining } from "../../components/useNow";
 import { emptyRun, useApp, type ConsoleTab } from "../../state/store";
 import { ResultGrid } from "./ResultGrid";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
@@ -20,12 +21,16 @@ interface Pending {
   range: { from: number; to: number };
   reasons: ConfirmReason[];
   limit: number;
+  /** Unlocked production write: the database name must be typed (ADR-0016). */
+  prodWrite: boolean;
 }
 
 export function Console({ tab, connection }: { tab: ConsoleTab; connection: Connection }) {
   const { setTabSql, setTabLimit, updateRun, openDialog } = useApp();
   const run = useApp((s) => s.runs[tab.id]) ?? emptyRun;
   const session = useApp((s) => s.sessions[connection.id]) as SessionInfo | undefined;
+  const unlocks = useApp((s) => s.unlocks);
+  const unlocked = isUnlocked(connection, unlocks);
   const editor = useRef<SqlEditorHandle>(null);
   const [panel, setPanel] = useState<"results" | "messages">("results");
   const [pending, setPending] = useState<Pending | null>(null);
@@ -79,7 +84,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     const range = { from: offset + target.from, to: offset + target.to };
     const stmtText = text.slice(target.from, target.to);
 
-    if (blockReason(target, mode)) {
+    if (blockReason(target, mode, unlocked)) {
       mark(range);
       setPanel("results");
       updateRun(tab.id, { result: null, error: null, blocked: { kind: target.kind } },
@@ -87,18 +92,19 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       return;
     }
     const reasons = confirmReasons(target, connection.env);
-    if (reasons.length) setPending({ statement: target, text: stmtText, range, reasons, limit: tab.rowLimit });
+    const prodWrite = unlocked && (target.kind === "write" || target.kind === "ddl");
+    if (reasons.length || prodWrite) setPending({ statement: target, text: stmtText, range, reasons, limit: tab.rowLimit, prodWrite });
     else if (!useApp.getState().runs[tab.id]?.running) void execute(stmtText, range, target, tab.rowLimit);
   };
 
-  const execute = async (stmtText: string, range: { from: number; to: number }, statement: Statement, limit: number) => {
+  const execute = async (stmtText: string, range: { from: number; to: number }, statement: Statement, limit: number, confirmation?: string) => {
     mark(null);
     setPanel("results");
     if (limit !== tab.rowLimit) setTabLimit(tab.id, limit);
     updateRun(tab.id, { running: true, error: null, blocked: null });
     try {
       // On `not_connected` the statement did not run; withSession reconnects once and retries.
-      const result = await useApp.getState().withSession(connection.id, () => api.executeQuery(connection.id, stmtText, limit));
+      const result = await useApp.getState().withSession(connection.id, () => api.executeQuery(connection.id, stmtText, limit, confirmation));
       const what = result.columns.length
         ? t("console.rows", { count: result.rows.length, more: result.truncated ? "+" : "" })
         : t("console.affected", { count: result.rowsAffected ?? 0 });
@@ -143,7 +149,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     if (!last || last.statement.kind !== "read" || last.mode !== "read-only" || mode !== "read-only") return;
     if (preparing.current || pending || run.running) return;
     const reasons = confirmReasons(last.statement, connection.env);
-    if (reasons.length) setPending({ text: last.text, range: last.range, statement: last.statement, reasons, limit });
+    if (reasons.length) setPending({ text: last.text, range: last.range, statement: last.statement, reasons, limit, prodWrite: false });
     else void execute(last.text, last.range, last.statement, limit);
   };
 
@@ -175,9 +181,13 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
         </select>
         <span className="sp" />
         {session && <span className="lbl">PostgreSQL {session.serverVersion}{session.encrypted ? " · TLS" : ""}</span>}
-        <span className="chip" title={t(mode === "read-only" ? "console.mode.roHelp" : "console.mode.rwHelp")}>
-          <Icon name={mode === "read-only" ? "lock" : "edit"} />{t(mode === "read-only" ? "mode.readOnly" : "mode.readWrite")}
-        </span>
+        {unlocked
+          ? <span className="chip unlocked-chip" title={t("console.mode.unlockedHelp")}>
+              <Icon name="lock_open" />{t("mode.unlocked")} · {formatRemaining((unlocks[connection.id] ?? 0) - Date.now())}
+            </span>
+          : <span className="chip" title={t(mode === "read-only" ? "console.mode.roHelp" : "console.mode.rwHelp")}>
+              <Icon name={mode === "read-only" ? "lock" : "edit"} />{t(mode === "read-only" ? "mode.readOnly" : "mode.readWrite")}
+            </span>}
       </div>
       {session && session.warnings.length > 0 && (
         <div className="session-warn" role="status">
@@ -212,8 +222,8 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       </div>
       {pending && (
         <RiskConfirm connection={connection} statement={pending.statement} text={pending.text} reasons={pending.reasons}
-          onCancel={() => setPending(null)}
-          onRun={() => { const p = pending; setPending(null); void execute(p.text, p.range, p.statement, p.limit); }} />
+          prodWrite={pending.prodWrite} onCancel={() => setPending(null)}
+          onRun={(confirmation) => { const p = pending; setPending(null); void execute(p.text, p.range, p.statement, p.limit, confirmation); }} />
       )}
     </section>
   );
@@ -227,6 +237,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           <b className="t">{t("console.blocked.title", { name: c.name })}</b>
           {t("console.blocked.body", { kind: run.blocked.kind })}
           {(run.blocked.kind === "session" || run.blocked.kind === "tx-control") && <><br />{t("console.blocked.session")}</>}
+          {c.env === "prod" && !unlocked && (run.blocked.kind === "write" || run.blocked.kind === "ddl") && <><br />{t("console.blocked.unlockHint")}</>}
         </div></div></div>
       );
     }
@@ -244,7 +255,9 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       return (
         <div className="on"><div className="banner ok"><Icon name="check_circle" fill style={{ color: "var(--success)" }} /><div>
           <b className="t">{t("console.done", { kind: r.statement.kind, count: r.rowsAffected ?? 0, ms: r.durationMs })}</b>
-          {t(mode === "read-only" ? "console.done.rolledBack" : "console.done.autocommit")}
+          {t(r.statement.kind !== "read" && run.last?.mode === "read-only"
+            ? "console.done.prodCommitted"
+            : run.last?.mode === "read-only" ? "console.done.rolledBack" : "console.done.autocommit")}
         </div></div></div>
       );
     }
@@ -271,21 +284,33 @@ const REASON_KEYS: Record<ConfirmReason, MessageKey> = {
   "staging-write": "risk.staging-write",
 };
 
-function RiskConfirm({ connection, statement, text, reasons, onCancel, onRun }: {
-  connection: Connection; statement: Statement; text: string; reasons: ConfirmReason[]; onCancel(): void; onRun(): void;
+function RiskConfirm({ connection, statement, text, reasons, prodWrite, onCancel, onRun }: {
+  connection: Connection; statement: Statement; text: string; reasons: ConfirmReason[]; prodWrite: boolean;
+  onCancel(): void; onRun(confirmation?: string): void;
 }) {
   const color = envColor(connection.env);
+  const [typed, setTyped] = useState("");
+  const ok = !prodWrite || typed === connection.database;
   return (
-    <Dialog icon={<Icon name="warning" fill style={{ color: "var(--env-staging)" }} />} title={t("risk.title")} onClose={onCancel}
+    <Dialog danger={prodWrite} icon={<Icon name="warning" fill style={{ color: prodWrite ? "var(--env-prod)" : "var(--env-staging)" }} />}
+      title={prodWrite ? <span style={{ color: "var(--env-prod)" }}>{t("risk.prodTitle")}</span> : t("risk.title")} onClose={onCancel}
       actions={<>
         <button className="btn" onClick={onCancel}>{t("common.cancel")}</button>
-        <button className="btn danger" onClick={onRun}><Icon name="play_arrow" small />{t("console.run")}</button>
+        <button className="btn danger" disabled={!ok} onClick={() => onRun(prodWrite ? typed : undefined)}>
+          <Icon name="play_arrow" small />{t("console.run")}</button>
       </>}
     >
       <p><span className="env-tag" style={{ color, borderColor: color }}>{t(`env.${connection.env}` as MessageKey)}</span>{" "}
         {connection.name} · {connection.database} · <code>{statement.kind}</code></p>
       <pre>{text}</pre>
       {reasons.map((r) => <div key={r} className="note-box warn"><Icon name="error" /><div>{t(REASON_KEYS[r])}</div></div>)}
+      {prodWrite && <>
+        <div className="note-box"><Icon name="receipt_long" /><div>{t("risk.prodAudit")}</div></div>
+        <div className="tf"><label htmlFor="write-confirm">{t("unlock.type", { database: connection.database })}</label>
+          <input id="write-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={connection.database}
+            autoComplete="off" spellCheck={false} />
+        </div>
+      </>}
     </Dialog>
   );
 }

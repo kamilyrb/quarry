@@ -50,9 +50,14 @@ export function errorOffset(statementText: string, position: number): number {
 export type BlockReason = "read-only";
 export type ConfirmReason = Risk | "staging-write";
 
-/** Statements that must not even be sent: non-reads on a read-only session (the backend rejects them too). */
-export function blockReason(s: Statement, mode: SessionMode): BlockReason | null {
-  return mode === "read-only" && s.kind !== "read" ? "read-only" : null;
+/**
+ * Statements that must not even be sent (the backend rejects them too): non-reads on a read-only session;
+ * while a production unlock is active, only writes and DDL are let through (ADR-0016).
+ */
+export function blockReason(s: Statement, mode: SessionMode, unlocked = false): BlockReason | null {
+  if (mode !== "read-only" || s.kind === "read") return null;
+  if (unlocked && (s.kind === "write" || s.kind === "ddl")) return null;
+  return "read-only";
 }
 
 /**

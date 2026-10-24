@@ -1,5 +1,6 @@
 // Window chrome: top bar, danger strip, navigation rail and status bar.
 import { isTauri } from "../api";
+import { formatRemaining } from "../components/useNow";
 import { Icon } from "../components/Icon";
 import { t, type MessageKey } from "../i18n";
 import { groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
@@ -36,7 +37,7 @@ export function TopBar() {
 
 export function DangerStrip() {
   const c = useActiveConnection();
-  const { workspace, unlocks, lock } = useApp();
+  const { workspace, unlocks, lock, openDialog, showSnack } = useApp();
   if (!c || (c.env !== "prod" && c.env !== "staging")) return <div className="strip" />;
   const path = `${groupPath(workspace.groups, c.group)} / ${c.name}`;
   if (c.env === "staging") {
@@ -50,11 +51,13 @@ export function DangerStrip() {
   return (
     <div className="strip">
       <Icon name={unlocked ? "warning" : "shield_lock"} fill />
-      <span><b>PRODUCTION</b> · {path} · {t(unlocked ? "strip.prodUnlocked" : "strip.prod")}</span>
+      <span><b>{t(unlocked ? "strip.prodUnlockedTitle" : "strip.prodTitle")}</b> · {path} · {t(unlocked ? "strip.prodUnlocked" : "strip.prod")}</span>
       <span className="sp" />
+      {unlocked && <span className="countdown" aria-live="off">{formatRemaining((unlocks[c.id] ?? 0) - Date.now())}</span>}
       {unlocked
-        ? <button onClick={() => lock(c.id)}><Icon name="lock" small /> {t("strip.lock")}</button>
-        : <button disabled title="Next milestone"><Icon name="lock_open" small /> {t("strip.unlock")}</button>}
+        ? <button onClick={() => { void lock(c.id).then(() => showSnack("lock", t("unlock.locked")), (e) => showSnack("error", e.message)); }}>
+            <Icon name="lock" small /> {t("strip.lock")}</button>
+        : <button onClick={() => openDialog({ kind: "unlock", connectionId: c.id })}><Icon name="lock_open" small /> {t("strip.unlock")}</button>}
     </div>
   );
 }
@@ -95,7 +98,8 @@ export function StatusBar() {
   return (
     <footer className="status">
       <span className="envs">{t(`env.${c.env}` as MessageKey)}</span>
-      <span><Icon name={ro ? "lock" : "edit"} />{ro ? "Read-only (BEGIN READ ONLY)" : t("mode.readWrite")}</span>
+      <span><Icon name={ro ? "lock" : isUnlocked(c, unlocks) ? "lock_open" : "edit"} />
+        {ro ? t("status.readOnly") : isUnlocked(c, unlocks) ? t("status.unlocked") : t("mode.readWrite")}</span>
       <span><Icon name="folder" />{groupPath(workspace.groups, c.group)}</span>
       <span><Icon name="dns" />{c.host}:{c.port}{ssh ? " · SSH tunnel" : ""}</span>
       <span><Icon name="person" />{c.user}</span>

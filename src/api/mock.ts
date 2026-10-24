@@ -1,6 +1,6 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
-import { MAX_ROW_LIMIT } from "./types";
+import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
 import type { Api, ApiError, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
@@ -93,6 +93,14 @@ const fail = (error: ApiError): never => {
 export function createMockApi(initial: Workspace = sample): Api {
   let ws: Workspace = structuredClone(initial);
   const sessions = new Map<string, SessionMode>();
+  /** Connection id -> epoch ms; same rules as the backend (ADR-0016). */
+  const unlocks = new Map<string, number>();
+  const unlockedUntil = (id: string) => {
+    const until = unlocks.get(id);
+    return until && until > Date.now() ? new Date(until).toISOString() : null;
+  };
+  const info = (connectionId: string, c: Connection, mode: SessionMode) =>
+    ({ connectionId, mode, serverVersion: "16.4 (mock)", encrypted: c.host !== "localhost", warnings: [], unlockedUntil: unlockedUntil(connectionId) });
   const save = (connection: Connection) => {
     const taken = ws.connections.some((c) => c.id !== connection.id && c.name.trim().toLowerCase() === connection.name.trim().toLowerCase());
     if (!connection.name.trim()) fail({ code: "invalid", message: "connection has no name" });
@@ -131,25 +139,46 @@ export function createMockApi(initial: Workspace = sample): Api {
     async testConnection(connection) {
       if (!connection.host.trim()) fail({ code: "db", message: "could not resolve host" });
       const mode: SessionMode = opensReadOnly(connection) ? "read-only" : "read-write";
-      return { connectionId: connection.id, mode, serverVersion: "16.4 (mock)", encrypted: connection.host !== "localhost", warnings: [] };
+      return { ...info(connection.id, connection, mode), unlockedUntil: null };
     },
     async connect(connectionId) {
       const c = ws.connections.find((x) => x.id === connectionId) ?? fail({ code: "invalid", message: `unknown connection ${connectionId}` });
       // Same rule as the backend: the mode comes from the stored connection.
       const mode: SessionMode = opensReadOnly(c) ? "read-only" : "read-write";
       sessions.set(connectionId, mode);
-      return { connectionId, mode, serverVersion: "16.4 (mock)", encrypted: c.host !== "localhost", warnings: [] };
+      unlocks.delete(connectionId);
+      return info(connectionId, c, mode);
     },
     async disconnect(connectionId) {
       sessions.delete(connectionId);
+      unlocks.delete(connectionId);
     },
-    async executeQuery(connectionId, sql, rowLimit = 1000): Promise<QueryResult> {
+    async unlockWrites(connectionId, minutes, reason, confirmation) {
+      const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+      const c = ws.connections.find((x) => x.id === connectionId)!;
+      if (c.env !== "prod" || mode !== "read-only") fail({ code: "invalid", message: "write unlock is only for production connections" });
+      if (!(UNLOCK_MINUTES as readonly number[]).includes(minutes)) fail({ code: "invalid", message: "unlock for 5, 10 or 30 minutes only" });
+      if (!reason.trim()) fail({ code: "invalid", message: "a reason is required to unlock writes" });
+      if (confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to unlock writes" });
+      unlocks.set(connectionId, Date.now() + minutes * 60_000);
+      return info(connectionId, c, mode);
+    },
+    async lockWrites(connectionId) {
+      const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+      unlocks.delete(connectionId);
+      return info(connectionId, ws.connections.find((x) => x.id === connectionId)!, mode);
+    },
+    async executeQuery(connectionId, sql, rowLimit = 1000, confirmation): Promise<QueryResult> {
       const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
       const stmts = mockClassify(sql);
       if (stmts.length === 0) fail({ code: "empty_query", message: "nothing to run" });
       if (stmts.length > 1) fail({ code: "multiple_statements", message: "run one statement at a time" });
       const statement = stmts[0];
-      if (mode === "read-only" && statement.kind !== "read") {
+      const unlockedWrite = unlockedUntil(connectionId) && (statement.kind === "write" || statement.kind === "ddl");
+      if (unlockedWrite) {
+        const c = ws.connections.find((x) => x.id === connectionId)!;
+        if (confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to run a write on production" });
+      } else if (mode === "read-only" && statement.kind !== "read") {
         fail({
           code: "read_only_violation",
           message: `${statement.kind} statement is not allowed on a read-only connection`,

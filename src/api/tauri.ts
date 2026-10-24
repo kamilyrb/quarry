@@ -11,7 +11,11 @@ export const tauriApi: Api = {
   testConnection: (connection, password) => invoke("test_connection", { connection, password }),
   connect: (connectionId) => invoke("connect", { connectionId }),
   disconnect: (connectionId) => invoke("disconnect", { connectionId }),
-  executeQuery: (connectionId, sql, rowLimit) => invoke("execute_query", { connectionId, sql, rowLimit }),
+  executeQuery: (connectionId, sql, rowLimit, confirmation) =>
+    invoke("execute_query", { connectionId, sql, rowLimit, confirmation }),
+  unlockWrites: (connectionId, minutes, reason, confirmation) =>
+    invoke("unlock_writes", { connectionId, minutes, reason, confirmation }),
+  lockWrites: (connectionId) => invoke("lock_writes", { connectionId }),
   cancelQuery: (connectionId) => invoke("cancel_query", { connectionId }),
   classifySql: (sql) => invoke("classify_sql", { sql }),
   listSchema: (connectionId) => invoke("list_schema", { connectionId }),

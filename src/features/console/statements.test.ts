@@ -60,6 +60,12 @@ describe("guards", () => {
     expect(blockReason(stmt("read", 0, 1), "read-only")).toBeNull();
     expect(blockReason(stmt("write", 0, 1), "read-write")).toBeNull();
   });
+  it("while unlocked, lets writes and DDL through but never transaction or session commands", () => {
+    expect(blockReason(stmt("write", 0, 1), "read-only", true)).toBeNull();
+    expect(blockReason(stmt("ddl", 0, 1), "read-only", true)).toBeNull();
+    expect(blockReason(stmt("tx-control", 0, 1), "read-only", true)).toBe("read-only");
+    expect(blockReason(stmt("session", 0, 1), "read-only", true)).toBe("read-only");
+  });
   it("asks for confirmation on risky statements in every environment", () => {
     expect(confirmReasons(stmt("write", 0, 1, ["delete-without-where"]), "local")).toEqual(["delete-without-where"]);
     expect(confirmReasons(stmt("ddl", 0, 1, ["drop"]), "dev")).toEqual(["drop"]);

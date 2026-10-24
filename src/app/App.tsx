@@ -9,12 +9,23 @@ import { ConnectionDialog } from "../features/connections/ConnectionDialog";
 import { Console } from "../features/console/Console";
 import { Tabs } from "../features/console/Tabs";
 import { GroupDialog } from "../features/connections/GroupDialog";
+import { UnlockDialog } from "../features/safety/UnlockDialog";
+import { useNow } from "../components/useNow";
 import { DangerStrip, NavRail, StatusBar, TopBar } from "./Chrome";
 
 export default function App() {
   const load = useApp((s) => s.load);
   const c = useActiveConnection();
   const unlocks = useApp((s) => s.unlocks);
+  // Re-render every second while any unlock runs, so the frame, badge and countdowns follow the clock.
+  const now = useNow(Object.keys(unlocks).length > 0);
+  useEffect(() => {
+    // The backend is already read-only again at this point; drop the UI state and say so.
+    const live = Object.entries(unlocks).filter(([, until]) => until > now);
+    if (live.length === Object.keys(unlocks).length) return;
+    useApp.setState({ unlocks: Object.fromEntries(live) });
+    useApp.getState().showSnack("lock", t("unlock.expired"));
+  }, [now, unlocks]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -57,8 +68,13 @@ function Main() {
 
 function Dialogs() {
   const dialog = useApp((s) => s.dialog);
+  const workspace = useApp((s) => s.workspace);
   if (dialog?.kind === "group") return <GroupDialog key={dialog.id ?? "new"} id={dialog.id} parent={dialog.parent} />;
   if (dialog?.kind === "connection") return <ConnectionDialog key={dialog.id ?? "new"} id={dialog.id} group={dialog.group} />;
+  if (dialog?.kind === "unlock") {
+    const c = workspace.connections.find((x) => x.id === dialog.connectionId);
+    return c ? <UnlockDialog connection={c} /> : null;
+  }
   return null;
 }
 

@@ -396,3 +396,21 @@ fn pg18_statistics_functions_are_side_effects() {
         assert_eq!(kind(&format!("SELECT {f}()")), Write, "{f}");
     }
 }
+
+#[test]
+fn flags_copy_stdio_and_sensitive_statements() {
+    let c = |sql: &str| classify(sql).unwrap().remove(0);
+    assert!(c("COPY t FROM STDIN").copy_stdio);
+    assert!(c("COPY t TO STDOUT").copy_stdio);
+    assert!(!c("COPY t TO '/tmp/x'").copy_stdio);
+    for sql in [
+        "ALTER ROLE app PASSWORD 'hunter2'",
+        "CREATE USER u PASSWORD 'p'",
+        "CREATE USER MAPPING FOR u SERVER s OPTIONS (password 'p')",
+        "ALTER SERVER s OPTIONS (SET password 'p')",
+        "CREATE SUBSCRIPTION sub CONNECTION 'password=p' PUBLICATION pub",
+    ] {
+        assert!(c(sql).sensitive, "{sql}");
+    }
+    assert!(!c("UPDATE t SET a = 'x'").sensitive);
+}

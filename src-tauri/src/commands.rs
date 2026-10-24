@@ -1,9 +1,13 @@
 //! Tauri commands. The frontend reaches the backend only through these (ADR-0002).
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use tauri::State;
 
+use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
-use crate::db::{ColumnInfo, QueryResult, SchemaTree, Session, SessionInfo, Sessions};
+use crate::db::{ColumnInfo, ExecOptions, QueryResult, SchemaTree, Session, SessionInfo, Sessions};
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
 use crate::secrets::SecretStore;
@@ -26,10 +30,14 @@ pub async fn upsert_connection(
     store: State<'_, WorkspaceStore>,
     secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
     connection: Connection,
     password: Option<String>,
 ) -> AppResult<Workspace> {
-    save_connection(&store, &**secrets, &sessions, connection, None, password).await
+    let (ws, closed) =
+        save_connection(&store, &**secrets, &sessions, connection, None, password).await?;
+    record_end_of_unlock(&audit, closed);
+    Ok(ws)
 }
 
 /// Protected changes (leaving prod, turning read-only off, renaming or re-pointing a protected
@@ -39,11 +47,12 @@ pub async fn confirm_connection_change(
     store: State<'_, WorkspaceStore>,
     secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
     connection: Connection,
     confirmation: String,
     password: Option<String>,
 ) -> AppResult<Workspace> {
-    save_connection(
+    let (ws, closed) = save_connection(
         &store,
         &**secrets,
         &sessions,
@@ -51,7 +60,19 @@ pub async fn confirm_connection_change(
         Some(&confirmation),
         password,
     )
-    .await
+    .await?;
+    record_end_of_unlock(&audit, closed);
+    Ok(ws)
+}
+
+/// A session that ends while unlocked (edit, disconnect, replacement) gets its `lock` audit entry.
+fn record_end_of_unlock(audit: &AuditLog, closed: Option<Arc<Session>>) {
+    if let Some(s) = closed
+        && s.lock_writes()
+        && let Err(e) = audit.record(s.connection(), AuditEvent::Lock)
+    {
+        eprintln!("socviewer: could not record a lock: {e}");
+    }
 }
 
 /// When the target (host, port, user, database) changes, the old password must not follow it: it is
@@ -63,15 +84,16 @@ async fn save_connection(
     connection: Connection,
     confirmation: Option<&str>,
     password: Option<String>,
-) -> AppResult<Workspace> {
+) -> AppResult<(Workspace, Option<Arc<Session>>)> {
     let id = connection.id.clone();
     let previous = store.connection(&id).ok();
     let target_changed = previous.is_some_and(|p| !p.same_target(&connection));
+    // Close first: no statement may run on the old session once the new settings are saved.
+    let closed = sessions.close(&id).await;
     let ws = match confirmation {
         None => store.upsert_connection(connection)?,
         Some(c) => store.confirm_connection_change(connection, c)?,
     };
-    sessions.close(&id).await;
     match password {
         Some(p) => {
             if let Err(e) = secrets.set(&id, &p) {
@@ -84,7 +106,7 @@ async fn save_connection(
         None if target_changed => secrets.delete(&id)?,
         None => {}
     }
-    Ok(ws)
+    Ok((ws, closed))
 }
 
 type Secrets = Box<dyn SecretStore>;
@@ -115,6 +137,7 @@ pub async fn connect(
     store: State<'_, WorkspaceStore>,
     secrets: State<'_, Secrets>,
     sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
     connection_id: String,
 ) -> AppResult<SessionInfo> {
     let generation = sessions.generation(&connection_id).await;
@@ -131,30 +154,104 @@ pub async fn connect(
         }
     };
     let info = session.info(&connection_id);
-    sessions.insert(connection_id, generation, session).await?;
+    let (_, replaced) = sessions.insert(connection_id, generation, session).await?;
+    record_end_of_unlock(&audit, replaced);
     Ok(info)
 }
 
 #[tauri::command]
-pub async fn disconnect(sessions: State<'_, Sessions>, connection_id: String) -> AppResult<()> {
-    sessions.close(&connection_id).await;
+pub async fn disconnect(
+    sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
+    connection_id: String,
+) -> AppResult<()> {
+    record_end_of_unlock(&audit, sessions.close(&connection_id).await);
     Ok(())
 }
 
+/// `row_limit` defaults to 1000 and is clamped to 100,000. `confirmation` (the database name) is
+/// required for a write on an unlocked production session; such writes are audited (ADR-0016).
 #[tauri::command]
-/// `row_limit` defaults to 1000 and is clamped to 100,000.
 pub async fn execute_query(
     sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
     connection_id: String,
     sql: String,
     row_limit: Option<u32>,
+    confirmation: Option<String>,
 ) -> AppResult<QueryResult> {
-    let limit = row_limit.map_or(crate::db::ROW_LIMIT, |n| n as usize);
-    sessions
-        .get(&connection_id)
-        .await?
-        .execute_with_limit(&sql, limit)
-        .await
+    let session = sessions.get(&connection_id).await?;
+    // The session's own snapshot: what was really connected to, even if the stored one changed since.
+    let conn = session.connection().clone();
+    let record = |event: AuditEvent| audit.record(&conn, event);
+    let opts = ExecOptions {
+        limit: Some(row_limit.map_or(crate::db::ROW_LIMIT, |n| n as usize)),
+        confirmation: confirmation.as_deref(),
+        audit: Some(&record),
+    };
+    session.execute_with(&sql, opts).await
+}
+
+/// Temporarily allows writes on a production session (ADR-0016). `confirmation` must be the database
+/// name and `reason` is required; both, and the duration, go to the audit log first (fail closed).
+#[tauri::command]
+pub async fn unlock_writes(
+    sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
+    connection_id: String,
+    minutes: u32,
+    reason: String,
+    confirmation: String,
+) -> AppResult<SessionInfo> {
+    let session = sessions.get(&connection_id).await?;
+    let conn = session.connection().clone();
+    let reason = reason.trim().to_string();
+    if reason.is_empty() {
+        return Err(AppError::Invalid(
+            "a reason is required to unlock writes".into(),
+        ));
+    }
+    session.check_unlock(minutes, &confirmation)?;
+    audit.record(&conn, AuditEvent::Unlock { minutes, reason })?;
+    let duration = Duration::from_secs(u64::from(minutes) * 60);
+    let id = session.start_unlock(duration);
+    let (audit, expiring) = (audit.inner().clone(), session.clone());
+    tauri::async_runtime::spawn(async move {
+        // Short naps instead of one long sleep: the session checks the wall clock too, so after the
+        // machine wakes up the expiry is noticed (and audited) within seconds.
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if !expiring.is_current_unlock(id) {
+                break; // locked, replaced, or the session ended
+            }
+            if expiring.unlocked_until().is_none() {
+                if expiring.expire(id)
+                    && let Err(e) = audit.record(&conn, AuditEvent::Expired)
+                {
+                    eprintln!("socviewer: could not record an expired unlock: {e}");
+                }
+                break;
+            }
+        }
+    });
+    Ok(session.info(&connection_id))
+}
+
+/// Ends a write unlock early.
+#[tauri::command]
+pub async fn lock_writes(
+    sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
+    connection_id: String,
+) -> AppResult<SessionInfo> {
+    let session = sessions.get(&connection_id).await?;
+    // Lock first: taking writes away never waits for the log.
+    if session.lock_writes()
+        && let Err(e) = audit.record(session.connection(), AuditEvent::Lock)
+    {
+        eprintln!("socviewer: could not record a lock: {e}");
+    }
+    Ok(session.info(&connection_id))
 }
 
 /// Schemas, relations and functions for the explorer (read-only catalog queries).

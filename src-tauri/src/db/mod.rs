@@ -32,7 +32,8 @@ use tokio_postgres::{
     CancelToken, Client, Config, GenericClient, NoTls, Row, SimpleQueryMessage, Transaction,
 };
 
-use crate::classifier::{self, Statement, StatementKind};
+use crate::audit::{AuditEvent, WriteOutcome};
+use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
 pub use metadata::{ColumnInfo, SchemaTree};
@@ -124,6 +125,34 @@ pub struct SessionInfo {
     pub server_version: String,
     pub encrypted: bool,
     pub warnings: Vec<SessionWarning>,
+    /// RFC 3339 end of the current write unlock (prod only, ADR-0016); `None` when locked.
+    pub unlocked_until: Option<String>,
+}
+
+/// Durations a production write unlock may have (ADR-0016).
+pub const UNLOCK_MINUTES: [u32; 3] = [5, 10, 30];
+
+struct Unlock {
+    id: u64,
+    until: Instant,
+    until_wall: chrono::DateTime<chrono::Utc>,
+}
+
+impl Unlock {
+    /// Both clocks: `Instant` stops while the machine sleeps, the wall clock does not.
+    fn active(&self) -> bool {
+        Instant::now() < self.until && chrono::Utc::now() < self.until_wall
+    }
+}
+
+/// Per-call options for [`Session::execute_with`].
+#[derive(Default)]
+pub struct ExecOptions<'a> {
+    pub limit: Option<usize>,
+    /// Must equal the database name for a write on an unlocked production session.
+    pub confirmation: Option<&'a str>,
+    /// Receives audit events for unlocked writes; an error before the write stops it (fail closed).
+    pub audit: Option<&'a (dyn Fn(AuditEvent) -> AppResult<()> + Sync)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,7 +187,12 @@ pub struct Session {
     mode: Mode,
     /// `None` once the session was closed because its transaction state became unknown.
     client: Mutex<Option<Client>>,
-    cancel: CancelToken,
+    /// Replaced whenever the client is (reconnect after an unlocked write).
+    cancel: std::sync::Mutex<CancelToken>,
+    /// Main connection settings, kept to reconnect; holds the password in memory only.
+    config: Config,
+    /// The connection as it was when the session opened: audit entries describe what was really used.
+    conn: Connection,
     tls: Tls,
     /// A cancel request is only sent while a user statement is running.
     running: AtomicBool,
@@ -174,6 +208,11 @@ pub struct Session {
     closed: AtomicBool,
     server_version: String,
     warnings: Vec<SessionWarning>,
+    /// Only production sessions can be unlocked; writes there must confirm `database`.
+    prod: bool,
+    database: String,
+    unlock: std::sync::Mutex<Option<Unlock>>,
+    unlock_seq: AtomicU64,
 }
 
 async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
@@ -234,17 +273,7 @@ impl Session {
         let mut meta_config = cfg.clone();
         meta_config.application_name("SocViewer (schema)");
 
-        // Session-level defaults too, so a server or role default cannot leave them off.
-        let session_setup = match mode {
-            Mode::ReadOnly => format!(
-                "SET standard_conforming_strings = on; SET default_transaction_read_only = on; \
-                 SET statement_timeout = '{READ_ONLY_STATEMENT_TIMEOUT}'; \
-                 SET lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'; \
-                 SET idle_in_transaction_session_timeout = '{READ_ONLY_IDLE_IN_TX_TIMEOUT}'"
-            ),
-            Mode::ReadWrite => "SET standard_conforming_strings = on".into(),
-        };
-        client.batch_execute(&session_setup).await?;
+        client.batch_execute(&session_setup(mode)).await?;
         let server_version = client.query_one("SHOW server_version", &[]).await?.get(0);
         let warnings = match mode {
             Mode::ReadOnly => privilege_warnings(&mut client).await?,
@@ -253,8 +282,10 @@ impl Session {
 
         Ok(Session {
             mode,
-            cancel: client.cancel_token(),
+            cancel: std::sync::Mutex::new(client.cancel_token()),
             client: Mutex::new(Some(client)),
+            config: cfg,
+            conn: conn.clone(),
             tls,
             running: AtomicBool::new(false),
             cancel_epoch: AtomicU64::new(0),
@@ -263,6 +294,10 @@ impl Session {
             closed: AtomicBool::new(false),
             server_version,
             warnings,
+            prod: conn.env == crate::domain::Environment::Prod,
+            database: conn.database.clone(),
+            unlock: std::sync::Mutex::new(None),
+            unlock_seq: AtomicU64::new(0),
         })
     }
 
@@ -273,7 +308,103 @@ impl Session {
             server_version: self.server_version.clone(),
             encrypted: matches!(self.tls, Tls::Native(_)),
             warnings: self.warnings.clone(),
+            unlocked_until: self
+                .unlocked_until()
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
         }
+    }
+
+    fn unlock_state(&self) -> std::sync::MutexGuard<'_, Option<Unlock>> {
+        self.unlock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// End of the current unlock, or `None` (an expired unlock counts as locked).
+    pub fn unlocked_until(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        let state = self.unlock_state();
+        state.as_ref().filter(|u| u.active()).map(|u| u.until_wall)
+    }
+
+    fn is_unlocked(&self) -> bool {
+        self.unlocked_until().is_some()
+    }
+
+    /// Checks the rules for unlocking (ADR-0016) without changing anything.
+    pub fn check_unlock(&self, minutes: u32, confirmation: &str) -> AppResult<()> {
+        if self.mode != Mode::ReadOnly || !self.prod {
+            return Err(AppError::Invalid(
+                "write unlock is only for production connections; turn read-only off in the connection settings".into(),
+            ));
+        }
+        if !UNLOCK_MINUTES.contains(&minutes) {
+            return Err(AppError::Invalid(format!(
+                "unlock for {UNLOCK_MINUTES:?} minutes only"
+            )));
+        }
+        if confirmation != self.database {
+            return Err(AppError::ConfirmationRequired(
+                "type the database name to unlock writes".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Starts an unlock (after [`Self::check_unlock`] and the audit entry). Returns its id for
+    /// [`Self::expire`].
+    pub fn start_unlock(&self, duration: Duration) -> u64 {
+        let id = self.unlock_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let until_wall =
+            chrono::Utc::now() + chrono::Duration::from_std(duration).unwrap_or_default();
+        *self.unlock_state() = Some(Unlock {
+            id,
+            until: Instant::now() + duration,
+            until_wall,
+        });
+        id
+    }
+
+    /// Ends the unlock now. Returns whether one was active.
+    pub fn lock_writes(&self) -> bool {
+        let mut state = self.unlock_state();
+        // An already expired unlock is left for its timer, so the audit log still gets `expired`.
+        if state.as_ref().is_some_and(Unlock::active) {
+            *state = None;
+            return true;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    fn age_unlock_wall_clock(&self, by: Duration) {
+        if let Some(u) = self.unlock_state().as_mut() {
+            u.until_wall -= chrono::Duration::from_std(by).unwrap();
+        }
+    }
+
+    /// Whether unlock `id` is still the one stored (expired or not).
+    pub fn is_current_unlock(&self, id: u64) -> bool {
+        self.unlock_state().as_ref().is_some_and(|u| u.id == id)
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// A fresh main connection with the session's normal setup.
+    async fn reopen(&self) -> AppResult<Client> {
+        let client = open_client(&self.config, &self.tls).await?;
+        client.batch_execute(&session_setup(self.mode)).await?;
+        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = client.cancel_token();
+        Ok(client)
+    }
+
+    /// Clears unlock `id` if it is still the current one (used when its time is up).
+    pub fn expire(&self, id: u64) -> bool {
+        let mut state = self.unlock_state();
+        if state.as_ref().is_some_and(|u| u.id == id) {
+            *state = None;
+            return true;
+        }
+        false
     }
 
     /// Test shorthand for [`Self::execute_with_limit`] with the default limit.
@@ -282,35 +413,111 @@ impl Session {
         self.execute_with_limit(sql, ROW_LIMIT).await
     }
 
-    /// Classifies `sql`, applies the read-only rules and runs the single statement it contains,
-    /// returning at most `limit` rows (clamped to 1..=[`MAX_ROW_LIMIT`]).
+    /// [`Self::execute_with`] with only a row limit.
+    #[cfg(test)]
     pub async fn execute_with_limit(&self, sql: &str, limit: usize) -> AppResult<QueryResult> {
+        self.execute_with(
+            sql,
+            ExecOptions {
+                limit: Some(limit),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Classifies `sql`, applies the read-only rules and runs the single statement it contains,
+    /// returning at most `limit` rows (clamped to 1..=[`MAX_ROW_LIMIT`]). On an unlocked production
+    /// session a `write` / `ddl` statement runs in its own read-write transaction (ADR-0016).
+    pub async fn execute_with(&self, sql: &str, opts: ExecOptions<'_>) -> AppResult<QueryResult> {
+        let limit = opts.limit.unwrap_or(ROW_LIMIT).clamp(1, MAX_ROW_LIMIT);
+        let parse = |sql| {
+            classifier::classify(sql)
+                .map_err(|classifier::ClassifyError::Parse(m)| AppError::Parse(m))
+        };
         let statements = match self.mode {
+            Mode::ReadOnly if self.is_unlocked() => {
+                let all = parse(sql)?;
+                if let [one] = all.as_slice()
+                    && matches!(one.kind, StatementKind::Write | StatementKind::Ddl)
+                {
+                    reject_copy_stdio(one)?;
+                    return self.unlocked_write(one.clone(), sql, limit, &opts).await;
+                }
+                // Reads, and everything that stays forbidden even when unlocked (tx-control, session).
+                classifier::check_read_only(sql)?
+            }
             Mode::ReadOnly => classifier::check_read_only(sql)?,
-            Mode::ReadWrite => classifier::classify(sql)
-                .map_err(|classifier::ClassifyError::Parse(m)| AppError::Parse(m))?,
+            Mode::ReadWrite => parse(sql)?,
         };
         let statement = match statements.as_slice() {
             [] => return Err(AppError::EmptyQuery),
             [one] => one.clone(),
             _ => return Err(AppError::MultipleStatements),
         };
-        self.run_with_limit(statement, sql, limit.clamp(1, MAX_ROW_LIMIT))
-            .await
+        reject_copy_stdio(&statement)?;
+        self.run_with_limit(statement, sql, limit, false).await
+    }
+
+    async fn unlocked_write(
+        &self,
+        statement: Statement,
+        sql: &str,
+        limit: usize,
+        opts: &ExecOptions<'_>,
+    ) -> AppResult<QueryResult> {
+        if opts.confirmation != Some(self.database.as_str()) {
+            return Err(AppError::ConfirmationRequired(
+                "type the database name to run a write on production".into(),
+            ));
+        }
+        let audit = opts
+            .audit
+            .ok_or_else(|| AppError::Audit("no audit log for a production write".into()))?;
+        // Fail closed: no audit entry, no write.
+        audit(AuditEvent::write(
+            statement.text(sql),
+            statement.kind,
+            statement.sensitive,
+        ))?;
+        let result = self.run_with_limit(statement, sql, limit, true).await;
+        let outcome = match &result {
+            Ok(r) => AuditEvent::WriteResult {
+                outcome: WriteOutcome::Committed,
+                rows_affected: r.rows_affected,
+                error: None,
+            },
+            Err(e) => AuditEvent::WriteResult {
+                outcome: if matches!(e, AppError::CommitUnknown(_)) {
+                    WriteOutcome::Unknown
+                } else {
+                    WriteOutcome::Failed
+                },
+                rows_affected: None,
+                error: Some(e.to_string()),
+            },
+        };
+        if let Err(e) = audit(outcome) {
+            eprintln!("socviewer: could not record the outcome of a production write: {e}");
+        }
+        result
     }
 
     /// Layers 3 and up on their own. Callers must have classified `statement` already; tests call this
     /// directly to prove the database rejects writes even when the classifier is bypassed.
     #[cfg(test)]
     async fn run(&self, statement: Statement, sql: &str) -> AppResult<QueryResult> {
-        self.run_with_limit(statement, sql, ROW_LIMIT).await
+        self.run_with_limit(statement, sql, ROW_LIMIT, false).await
     }
 
+    /// `unlocked_write` runs `statement` read-write on a read-only (production) session; it is
+    /// re-checked against the unlock after the session lock is taken.
     async fn run_with_limit(
         &self,
         statement: Statement,
         sql: &str,
         limit: usize,
+        unlocked_write: bool,
     ) -> AppResult<QueryResult> {
         let text = statement.text(sql).to_owned();
         // Read before waiting for the lock: a Stop pressed while this statement is queued cancels it.
@@ -324,6 +531,27 @@ impl Session {
             return Err(AppError::Cancelled);
         }
         let flags = self.flags(epoch);
+        if unlocked_write {
+            if !(self.mode == Mode::ReadOnly && self.is_unlocked()) {
+                // The unlock ran out (or was locked) while this statement was waiting.
+                return Err(AppError::ReadOnly(ReadOnlyViolation::NotRead {
+                    kind: statement.kind,
+                    start: statement.start,
+                    end: statement.end,
+                }));
+            }
+            let result = run_write_transaction(client, statement, &text, limit, &flags).await;
+            // A "write" can also change the session (`set_config(..., false)`, `DO`, `PREPARE` via
+            // `EXECUTE`, LISTEN, holdable cursors, advisory locks). Throw the connection away and start a
+            // clean read-only one, so nothing outlives this statement (ADR-0016). Closing it also rolls
+            // back a transaction that a failure left open.
+            *guard = None;
+            match self.reopen().await {
+                Ok(fresh) => *guard = Some(fresh),
+                Err(e) => eprintln!("socviewer: could not reopen the session after a write: {e}"),
+            }
+            return result;
+        }
         match self.mode {
             Mode::ReadOnly => {
                 let result = run_read_only(client, statement, &text, limit, &flags).await;
@@ -354,7 +582,7 @@ impl Session {
                         .await?;
                     verify_settings(&*client, false).await?;
                 }
-                with_running(&flags, fetch_all(&*client, statement, &text, limit)).await
+                with_running(&flags, fetch_all(&*client, statement, &text, limit, false)).await
             }
         }
     }
@@ -422,12 +650,74 @@ impl Session {
         if !self.running.load(Ordering::SeqCst) {
             return Ok(());
         }
+        let token = self
+            .cancel
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         match &self.tls {
-            Tls::None => self.cancel.cancel_query(NoTls).await?,
-            Tls::Native(c) => self.cancel.cancel_query(c.clone()).await?,
+            Tls::None => token.cancel_query(NoTls).await?,
+            Tls::Native(c) => token.cancel_query(c.clone()).await?,
         }
         Ok(())
     }
+}
+
+/// One statement in its own `READ WRITE` transaction (an unlocked production write, ADR-0016), with
+/// the same timeouts and setting checks as reads, committed only if it succeeded.
+async fn run_write_transaction(
+    client: &mut Client,
+    statement: Statement,
+    text: &str,
+    limit: usize,
+    flags: &Flags<'_>,
+) -> AppResult<QueryResult> {
+    let tx = client.build_transaction().read_only(false).start().await?;
+    tx.batch_execute(&format!(
+        "SET LOCAL standard_conforming_strings = on; \
+         SET LOCAL statement_timeout = '{READ_ONLY_STATEMENT_TIMEOUT}'; \
+         SET LOCAL lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'"
+    ))
+    .await?;
+    let user_path = show(&tx, "SHOW search_path").await?;
+    tx.batch_execute(PINNED_SEARCH_PATH).await?;
+    verify_settings(&tx, false).await?;
+    tx.execute(
+        "SELECT pg_catalog.set_config('search_path', $1, true)",
+        &[&user_path],
+    )
+    .await?;
+    let result = with_running(flags, fetch_all(&tx, statement, text, limit, true)).await?;
+    tx.commit().await.map_err(|e| match e.as_db_error() {
+        // The server answered: it rolled back (e.g. a deferred constraint).
+        Some(_) => AppError::from(e),
+        // No answer (connection lost): the commit may or may not have happened.
+        None => AppError::CommitUnknown(e.to_string()),
+    })?;
+    Ok(result)
+}
+
+fn session_setup(mode: Mode) -> String {
+    // Session-level defaults too, so a server or role default cannot leave them off.
+    match mode {
+        Mode::ReadOnly => format!(
+            "SET standard_conforming_strings = on; SET default_transaction_read_only = on; \
+             SET statement_timeout = '{READ_ONLY_STATEMENT_TIMEOUT}'; \
+             SET lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'; \
+             SET idle_in_transaction_session_timeout = '{READ_ONLY_IDLE_IN_TX_TIMEOUT}'"
+        ),
+        Mode::ReadWrite => "SET standard_conforming_strings = on".into(),
+    }
+}
+
+fn reject_copy_stdio(statement: &Statement) -> AppResult<()> {
+    if statement.copy_stdio {
+        return Err(AppError::Invalid(
+            "COPY … FROM STDIN / TO STDOUT is not supported in the console; use INSERT or SELECT"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn run_read_only(
@@ -627,11 +917,14 @@ async fn fetch_portal(
 
 /// Read-write path: no wrapping transaction, so writes, `VACUUM` and the user's own `BEGIN` behave as
 /// typed. The statement is still sent alone with the extended protocol.
+/// `count_all` reads past `limit` (without keeping the rows) so `rows_affected` is exact; used for
+/// production writes, whose real effect must be reported and audited.
 async fn fetch_all(
-    client: &Client,
+    client: &impl GenericClient,
     statement: Statement,
     text: &str,
     limit: usize,
+    count_all: bool,
 ) -> AppResult<QueryResult> {
     let started = Instant::now();
     let prepared = client.prepare(text).await?;
@@ -646,11 +939,16 @@ async fn fetch_all(
         let row = row?;
         if rows.len() == limit {
             truncated = true;
+            if count_all {
+                continue;
+            }
             break;
         }
         rows.push(cells(&row)?);
     }
-    let rows_affected = if truncated {
+    let explain = prepared.columns().len() == 1 && prepared.columns()[0].name() == "QUERY PLAN";
+    let rows_affected = if (truncated && !count_all) || explain {
+        // EXPLAIN ANALYZE reports plan lines, not the rows it changed.
         None
     } else {
         stream.rows_affected()
@@ -688,7 +986,7 @@ impl Sessions {
         id: String,
         generation: u64,
         session: Session,
-    ) -> AppResult<Arc<Session>> {
+    ) -> AppResult<(Arc<Session>, Option<Arc<Session>>)> {
         let session = Arc::new(session);
         let old = {
             let mut inner = self.0.lock().await;
@@ -699,10 +997,10 @@ impl Sessions {
             }
             inner.open.insert(id, session.clone())
         };
-        if let Some(old) = old {
+        if let Some(old) = &old {
             old.close().await;
         }
-        Ok(session)
+        Ok((session, old))
     }
 
     pub async fn get(&self, id: &str) -> AppResult<Arc<Session>> {
@@ -716,15 +1014,17 @@ impl Sessions {
     }
 
     /// Stops the session: nothing queued on it runs, and the running statement is cancelled.
-    pub async fn close(&self, id: &str) {
+    /// Returns it, so the caller can record an unlock that ended with it.
+    pub async fn close(&self, id: &str) -> Option<Arc<Session>> {
         let session = {
             let mut inner = self.0.lock().await;
             *inner.generation.entry(id.to_string()).or_default() += 1;
             inner.open.remove(id)
         };
-        if let Some(s) = session {
+        if let Some(s) = &session {
             s.close().await;
         }
+        session
     }
 }
 

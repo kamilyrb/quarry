@@ -367,3 +367,5 @@ table.grid.fixed { table-layout: fixed; min-width: 0; }
 .grid-wrap:focus { outline: none; }
 .grid-wrap:focus-visible { box-shadow: inset 0 0 0 1px var(--primary); }
 .muted { color: var(--on-surface-var); }
+
+.chip.unlocked-chip { color: var(--env-prod); border-color: var(--env-prod); font-weight: 600; }
