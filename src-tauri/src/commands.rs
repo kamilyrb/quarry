@@ -8,8 +8,9 @@ use tauri::State;
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
 use crate::db::{
-    ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, Health, QueryResult,
-    RelationDetails, SchemaGraph, SchemaTree, Session, SessionInfo, Sessions,
+    ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, ExportFormat,
+    ExportSummary, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree, Session,
+    SessionInfo, Sessions,
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
@@ -304,9 +305,58 @@ pub async fn export_to_file(
     file_name: String,
     contents: String,
 ) -> AppResult<Option<String>> {
+    let Some(path) = ask_save_path(&app, &file_name).await? else {
+        return Ok(None);
+    };
+    crate::files::write_private(&path, contents.as_bytes())?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Rows `offset..offset + limit` of a SELECT, run again in a read-only transaction (ADR-0027).
+#[tauri::command]
+pub async fn fetch_page(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    sql: String,
+    offset: u64,
+    limit: u32,
+) -> AppResult<QueryResult> {
+    sessions
+        .get(&connection_id)
+        .await?
+        .fetch_page(&sql, offset, limit as usize)
+        .await
+}
+
+/// Runs a SELECT again (read-only) and streams every row into a file the user picks in the native
+/// save dialog (ADR-0027). `None` if they cancelled the dialog.
+#[tauri::command]
+pub async fn export_query(
+    app: tauri::AppHandle,
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    sql: String,
+    format: ExportFormat,
+    header: bool,
+    file_name: String,
+) -> AppResult<Option<ExportSummary>> {
+    let session = sessions.get(&connection_id).await?;
+    let Some(path) = ask_save_path(&app, &file_name).await? else {
+        return Ok(None);
+    };
+    session
+        .export_all(&sql, format, header, &path)
+        .await
+        .map(Some)
+}
+
+/// The native save dialog, opened here so the path is the user's own choice (ADR-0025).
+async fn ask_save_path(
+    app: &tauri::AppHandle,
+    file_name: &str,
+) -> AppResult<Option<std::path::PathBuf>> {
     use tauri_plugin_dialog::DialogExt;
-    // Only a suggested name: no directories from the caller.
-    let name = std::path::Path::new(&file_name)
+    let name = std::path::Path::new(file_name)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("export.txt")
@@ -327,16 +377,10 @@ pub async fn export_to_file(
     let Some(chosen) = rx.await.ok().flatten() else {
         return Ok(None);
     };
-    let path = chosen
+    chosen
         .into_path()
-        .map_err(|e| AppError::Invalid(format!("cannot save there: {e}")))?;
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    use std::io::Write;
-    options.open(&path)?.write_all(contents.as_bytes())?;
-    Ok(Some(path.display().to_string()))
+        .map(Some)
+        .map_err(|e| AppError::Invalid(format!("cannot save there: {e}")))
 }
 
 /// The newest audit events, newest first (read-only view of the log, ADR-0016).

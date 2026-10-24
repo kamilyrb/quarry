@@ -56,13 +56,15 @@ export interface GridEdit {
 
 type Editing = { row: number; col: number; text: string } | null;
 
-export function ResultGrid({ columns, rows: loaded, edit }: { columns: Column[]; rows: CellValue[][]; edit?: GridEdit }) {
+export function ResultGrid({ columns, rows: loaded, edit, firstRow = 0 }: { columns: Column[]; rows: CellValue[][]; edit?: GridEdit; firstRow?: number }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<Editing>(null);
   // New rows follow the loaded ones; their untouched cells are shown as DEFAULT.
   const inserted = edit?.state.inserted ?? [];
   const rows = useMemo(() => [...loaded, ...inserted.map(() => columns.map(() => null as CellValue))], [loaded, inserted, columns]);
   const isNew = (r: number) => r >= loaded.length;
+  // Row numbers grow with the page offset (ADR-0027); the number column grows with them.
+  const rnWidth = Math.max(RN_WIDTH, String(firstRow + rows.length).length * 8 + 24);
   const changed = (r: number, c: number): string | null | undefined => {
     if (!edit) return undefined;
     if (isNew(r)) {
@@ -180,9 +182,9 @@ export function ResultGrid({ columns, rows: loaded, edit }: { columns: Column[];
   return (
     <div className="grid-wrap" ref={scroller} tabIndex={0} onKeyDown={onKeyDown} role="grid"
       aria-rowcount={rows.length + 1} aria-colcount={columns.length + 1}>
-      <table className="grid fixed" style={{ width: RN_WIDTH + widths.reduce((a, b) => a + b, 0) }}>
+      <table className="grid fixed" style={{ width: rnWidth + widths.reduce((a, b) => a + b, 0) }}>
         <colgroup>
-          <col style={{ width: RN_WIDTH }} />
+          <col style={{ width: rnWidth }} />
           {widths.map((w, i) => <col key={i} style={{ width: w }} />)}
         </colgroup>
         <thead>
@@ -207,7 +209,7 @@ export function ResultGrid({ columns, rows: loaded, edit }: { columns: Column[];
             return (
               <tr key={r} className={[rowSelected ? "sel" : "", deleted ? "deleted" : "", isNew(r) ? "inserted" : ""].join(" ")}
                 aria-rowindex={r + 2} style={{ height: ROW_HEIGHT }}>
-                <td className="rn" onClick={() => setSelected({ row: r, col: null })}>{isNew(r) ? "+" : r + 1}</td>
+                <td className="rn" onClick={() => setSelected({ row: r, col: null })}>{isNew(r) ? "+" : firstRow + r + 1}</td>
                 {row.map((loadedValue, j) => {
                   const pending = changed(r, j);
                   const v: CellValue = pending !== undefined ? pending : loadedValue;

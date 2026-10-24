@@ -373,6 +373,24 @@ export function createMockApi(initial: Workspace = sample): Api {
     async readAuditLog(limit = 500) {
       return structuredClone(audit.slice(0, limit));
     },
+    async fetchPage(connectionId, sql, offset, limit) {
+      if (!/^\s*(select|with|values|table)\b/i.test(sql)) fail({ code: "invalid", message: "only a SELECT can be paged or exported in full" });
+      const full = run(connectionId, sql, MAX_ROW_LIMIT);
+      const total = /\busers\b/i.test(sql) ? 2500 : 25;
+      const rows = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, i) => {
+        const n = offset + i + 1;
+        return [String(n), `user${n}@example.com`, n % 3 === 1, n % 7 === 1 ? null : "2026-10-24 10:00:00+00"] as QueryResult["rows"][number];
+      });
+      return { ...full, rows, truncated: offset + limit < total, rowsAffected: null };
+    },
+    async exportQuery(connectionId, sql, format, header, fileName) {
+      const page = await this.fetchPage(connectionId, sql, 0, MAX_ROW_LIMIT);
+      const body = format === "json"
+        ? JSON.stringify(page.rows.map((r) => Object.fromEntries(r.map((v, i) => [page.columns[i].name, v]))), null, 2)
+        : [...(header ? [page.columns.map((c) => c.name)] : []), ...page.rows].map((r) => r.map((v) => (v === null ? "" : String(v))).join(format === "tsv" ? "\t" : ",")).join("\n");
+      const path = await this.exportToFile(fileName, body);
+      return path ? { path, bytes: body.length, rows: format === "json" ? page.rows.length : null } : null;
+    },
     async exportToFile(fileName, contents) {
       // The browser preview downloads instead of showing a save dialog.
       const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));

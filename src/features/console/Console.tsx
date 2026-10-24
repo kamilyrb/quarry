@@ -133,7 +133,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
         ? t("console.rows", { count: result.rows.length, more: result.truncated ? "+" : "" })
         : t("console.affected", { count: result.rowsAffected ?? 0 });
       const ranIn = useApp.getState().sessions[connection.id]?.mode ?? mode;
-      updateRun(tab.id, { running: false, result, error: null, last: { text: stmtText, range, statement, mode: ranIn } },
+      updateRun(tab.id, { running: false, result, error: null, offset: 0, last: { text: stmtText, range, statement, mode: ranIn } },
         { level: "ok", text: `${what} · ${result.durationMs} ms` });
     } catch (e) {
       fail(e as ApiError, range, stmtText);
@@ -175,6 +175,29 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     const reasons = confirmReasons(last.statement, connection.env);
     if (reasons.length) setPending({ text: last.text, range: last.range, statement: last.statement, reasons, limit, prodWrite: false });
     else void execute(last.text, last.range, last.statement, limit);
+  };
+
+  /**
+   * Another page of the last SELECT (ADR-0027): the backend runs it again as a subquery with
+   * OFFSET / LIMIT in a read-only transaction, so a hidden side effect fails instead of repeating.
+   */
+  const pageable = !!run.last && run.last.statement.kind === "read" && isSelect(run.last.text);
+  const goToPage = async (offset: number) => {
+    const last = run.last;
+    if (!last || run.running) return;
+    if (pendingCount(useApp.getState().edits[tab.id] ?? emptyEdits) > 0) {
+      useApp.getState().showSnack("edit_note", t("edit.pendingBlocksRun"));
+      return;
+    }
+    updateRun(tab.id, { running: true });
+    try {
+      const result = await useApp.getState().withSession(connection.id, () => api.fetchPage(connection.id, last.text, offset, tab.rowLimit));
+      updateRun(tab.id, { running: false, result, offset },
+        { level: "ok", text: t("page.rows", { from: (offset + 1).toLocaleString("en-US"), to: (offset + result.rows.length).toLocaleString("en-US") }) });
+    } catch (e) {
+      updateRun(tab.id, { running: false }, { level: "err", text: (e as ApiError).message });
+      useApp.getState().showSnack("error", t("page.failed", { message: (e as ApiError).message }));
+    }
   };
 
   const cancel = () => { void api.cancelQuery(connection.id).catch(() => {}); };
@@ -278,7 +301,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       )}
       {exporting && run.result && (
         <ExportDialog connection={connection} columns={run.result.columns} rows={run.result.rows} truncated={run.result.truncated}
-          sql={run.last?.text ?? ""} onClose={() => setExporting(false)} />
+          sql={run.last?.text ?? ""} pageable={pageable} offset={run.offset ?? 0} onClose={() => setExporting(false)} />
       )}
       {pending && (
         <RiskConfirm connection={connection} statement={pending.statement} text={pending.text} reasons={pending.reasons}
@@ -344,14 +367,25 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     }
     return (
       <div className="on result">
-        {r.truncated && <div className="session-warn"><Icon name="info" small />
-          <span>{t("console.truncated", { count: r.rows.length.toLocaleString("en-US") })}</span>
-          {fetchMore !== null
-            ? <button className="linkish" onClick={() => rerun(fetchMore)}>{t("console.fetchMore", { count: fetchMore.toLocaleString("en-US") })}</button>
-            : <span className="muted">{t("console.raiseLimit")}</span>}
-        </div>}
+        {pageable && (r.truncated || (run.offset ?? 0) > 0)
+          ? <div className="session-warn pager" title={t("page.orderNote")}><Icon name="info" small />
+              <span>{t(r.truncated ? "page.showingMore" : "page.showing", {
+                from: ((run.offset ?? 0) + 1).toLocaleString("en-US"), to: ((run.offset ?? 0) + r.rows.length).toLocaleString("en-US") })}</span>
+              <span className="sp" />
+              <button className="chip" disabled={!(run.offset ?? 0)} onClick={() => void goToPage(0)} title={t("page.first")} aria-label={t("page.first")}><Icon name="first_page" /></button>
+              <button className="chip" disabled={!(run.offset ?? 0)} onClick={() => void goToPage(Math.max(0, (run.offset ?? 0) - tab.rowLimit))}>
+                <Icon name="chevron_left" />{t("page.previous")}</button>
+              <button className="chip" disabled={!r.truncated} onClick={() => void goToPage((run.offset ?? 0) + r.rows.length)}>
+                {t("page.next")}<Icon name="chevron_right" /></button>
+            </div>
+          : r.truncated && <div className="session-warn"><Icon name="info" small />
+              <span>{t("console.truncated", { count: r.rows.length.toLocaleString("en-US") })}</span>
+              {fetchMore !== null
+                ? <button className="linkish" onClick={() => rerun(fetchMore)}>{t("console.fetchMore", { count: fetchMore.toLocaleString("en-US") })}</button>
+                : <span className="muted">{t("console.raiseLimit")}</span>}
+            </div>}
         {renderEditStrip()}
-        <ResultGrid columns={r.columns} rows={r.rows}
+        <ResultGrid columns={r.columns} rows={r.rows} firstRow={run.offset ?? 0}
           edit={ed && !ed.reason ? { columns: ed.columns, state: edits, set: (e) => setEdits(tab.id, e) } : undefined} />
       </div>
     );
@@ -426,4 +460,10 @@ function RowEstimate({ connection, text }: { connection: Connection; text: strin
     <div className={`note-box ${rows >= MANY_ROWS ? "warn" : ""}`}><Icon name="functions" />
       <div><b>{t("estimate.rows", { count: rows.toLocaleString("en-US") })}</b> {t("estimate.note")}</div></div>
   );
+}
+
+/** A statement the backend can page or export in full (it checks again). */
+export function isSelect(text: string): boolean {
+  const body = text.replace(/^(\s|--[^\n]*\n?|\/\*[\s\S]*?\*\/)*/, "");
+  return /^(\(|select\b|with\b|values\b|table\b)/i.test(body);
 }

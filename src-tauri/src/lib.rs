@@ -4,6 +4,7 @@ mod commands;
 mod db;
 mod domain;
 mod error;
+mod files;
 mod history;
 mod redact;
 mod secrets;
@@ -59,6 +60,8 @@ pub fn run() {
             commands::save_query,
             commands::delete_saved_query,
             commands::export_to_file,
+            commands::fetch_page,
+            commands::export_query,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

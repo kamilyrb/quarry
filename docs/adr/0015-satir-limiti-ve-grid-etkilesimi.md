@@ -15,7 +15,8 @@ arasında açık tutmak demek. Grid'de kolon genişliği ayarı ve kopyalama da 
 1. **Sorgu başına satır limiti:** konsolda 100 / 1.000 (varsayılan) / 10.000 / 100.000 seçilir; backend limiti
    `1..=100.000` aralığına sıkıştırır (`MAX_ROW_LIMIT`; her satır IPC'den JSON olarak geçip webview belleğinde durur).
    Read-only'de portal en fazla `limit + 1` satır ister; sunucu fazlasını üretmez.
-2. **"Daha fazla getir" = daha yüksek limitle yeniden çalıştırma**, cursor değil. Sonuç kesildiğinde bir sonraki limit
+2. *(ADR-0027 ile genişletildi: SELECT'ler artık her oturumda read-only bir transaction'da yeniden çalıştırılarak
+   sayfalanır ve tamamı export edilir.)* **"Daha fazla getir" = daha yüksek limitle yeniden çalıştırma**, cursor değil. Sonuç kesildiğinde bir sonraki limit
    önerilir. Bu buton **sadece read-only oturumda çalışmış ve oturumu hâlâ read-only olan `read` statement'larında**
    çıkar: sadece orada backend volatile fonksiyon kontrolünü de yaptı (ADR-0011), yani yeniden çalıştırmak bir yan etkiyi
    tekrarlayamaz. Read-write'ta hem `DELETE ... RETURNING` gibi bir yazmanın sonucu kesilebilir, hem de "okuma" görünen

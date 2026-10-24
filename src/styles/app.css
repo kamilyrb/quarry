@@ -142,6 +142,10 @@ button { font: inherit; color: inherit; }
 .chip.danger { color: var(--error); border-color: var(--error); }
 .chip:disabled { opacity: .45; cursor: default; }
 
+/* paging */
+.session-warn.pager { gap: 6px; } .session-warn.pager .sp { flex: 1; }
+.session-warn.pager .chip { height: 24px; }
+
 /* grid editing */
 .edit-strip { display: flex; align-items: center; gap: 8px; padding: 4px 12px; min-height: 34px; font-size: 12.5px; border-bottom: 1px solid var(--outline-var); }
 .edit-strip .sp { flex: 1; }

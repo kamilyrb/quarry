@@ -43,6 +43,8 @@ export interface RunState {
    * `mode` is the session mode it ran in: only read-only runs passed the backend's volatile check.
    */
   last: { text: string; range: { from: number; to: number }; statement: Statement; mode: SessionMode } | null;
+  /** Index of the first row of `result` (pages after the first, ADR-0027). */
+  offset?: number;
   running: boolean;
   result: QueryResult | null;
   error: ApiError | null;

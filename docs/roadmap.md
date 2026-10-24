@@ -54,8 +54,11 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   backend kurar (bind parametreleri, sınırsız tipe cast, pinned operatörler, ONLY), tek transaction, her statement
   tam 1 satır ve yüklenen değer hâlâ aynı olmalı; önizleme = çalışan SQL. Prod'da sadece unlock + DB adı + audit.
   Bu iş sırasında sonuç panelinin uzun sonuçlarda bütünüyle kaydığı eski bir CSS hatası da düzeltildi.
-- Testler: **109 Rust** (41'i gerçek PostgreSQL ister, yoksa atlanır) + **83 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0026). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Sayfalama ve tam export** (ADR-0027): SELECT sonuçları ilk / önceki / sonraki sayfa (OFFSET/LIMIT ile yeniden
+  çalıştırma); export'ta "All rows" CSV / TSV (COPY akışı) ve JSON'u doğrudan dosyaya yazar. Her yeniden çalıştırma
+  read-write oturumda da READ ONLY transaction + volatile kontrolüyle.
+- Testler: **114 Rust** (42'si gerçek PostgreSQL ister, yoksa atlanır) + **84 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0027). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini, export (native "Kaydet"

@@ -127,6 +127,14 @@ export interface ColumnInfo {
   comment: string | null;
 }
 
+// Mirrors src-tauri/src/db/reread.rs (ADR-0027).
+export interface ExportSummary {
+  path: string;
+  bytes: number;
+  /** Exact for JSON; null for CSV / TSV. */
+  rows: number | null;
+}
+
 // Mirrors src-tauri/src/db/edit.rs (ADR-0026).
 export interface EditTarget {
   oid: number;
@@ -471,6 +479,10 @@ export interface Api {
   /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */
   listHistory(query?: HistoryQuery): Promise<HistoryEntry[]>;
   clearHistory(): Promise<void>;
+  /** Rows offset..offset+limit of a SELECT, run again in a read-only transaction (ADR-0027). */
+  fetchPage(connectionId: string, sql: string, offset: number, limit: number): Promise<QueryResult>;
+  /** Runs a SELECT again (read-only) and streams every row into a file picked in the save dialog; null if cancelled. */
+  exportQuery(connectionId: string, sql: string, format: "csv" | "tsv" | "json", header: boolean, fileName: string): Promise<ExportSummary | null>;
   /** Opens the native save dialog and writes `contents` there (0600); the saved path, or null if cancelled. */
   exportToFile(fileName: string, contents: string): Promise<string | null>;
   listSavedQueries(): Promise<SavedQuery[]>;

@@ -19,6 +19,10 @@ interface Props {
   truncated: boolean;
   /** The statement the result came from, to suggest a table and file name. */
   sql: string;
+  /** A SELECT the backend can run again: every row can be exported (ADR-0027). */
+  pageable: boolean;
+  /** First row of the loaded page. */
+  offset: number;
   onClose(): void;
 }
 
@@ -28,12 +32,17 @@ export function guessTable(sql: string): string | null {
   return m ? m[1].replace(/\s*\.\s*/, ".").replace(/"/g, "") : null;
 }
 
-export function ExportDialog({ connection: c, columns, rows, truncated, sql, onClose }: Props) {
+export function ExportDialog({ connection: c, columns, rows, truncated, sql, pageable, offset, onClose }: Props) {
   const showSnack = useApp((s) => s.showSnack);
   const [format, setFormat] = useState<Format>("csv");
   const [header, setHeader] = useState(true);
   const [table, setTable] = useState(() => guessTable(sql) ?? "export");
   const [busy, setBusy] = useState(false);
+  const partial = truncated || offset > 0;
+  const [scope, setScope] = useState<"loaded" | "all">(pageable && partial ? "all" : "loaded");
+  // All rows are streamed by the backend: CSV, TSV and JSON only.
+  const allPossible = pageable && (format === "csv" || format === "tsv" || format === "json");
+  const all = scope === "all" && allPossible;
   const [error, setError] = useState<string | null>(null);
   const opts = { table, header };
   const preview = useMemo(() => render(format, columns, rows.slice(0, PREVIEW_ROWS), opts), [format, columns, rows, table, header]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -48,6 +57,24 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, onC
   const save = async () => {
     setBusy(true);
     setError(null);
+    if (all) {
+      try {
+        const done = await useApp.getState().withSession(c.id, () =>
+          api.exportQuery(c.id, sql, format as "csv" | "tsv" | "json", header, `${baseName}.${EXTENSION[format]}`));
+        if (done) {
+          showSnack("download_done", done.rows !== null
+            ? t("export.saved", { count: done.rows.toLocaleString("en-US"), path: done.path })
+            : t("export.savedAll", { size: (done.bytes / 1024 / 1024).toFixed(1), path: done.path }));
+          onClose();
+        } else {
+          setBusy(false);
+        }
+      } catch (e) {
+        setError((e as ApiError).message ?? String(e));
+        setBusy(false);
+      }
+      return;
+    }
     try {
       const path = await api.exportToFile(`${baseName}.${EXTENSION[format]}`, render(format, columns, rows, opts));
       if (path) {
@@ -65,13 +92,17 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, onC
   return (
     <Dialog icon={<Icon name="download" />} title={t("export.title")} onClose={onClose}
       actions={<>
-        <button className="btn" onClick={onClose}>{t("common.cancel")}</button>
-        <button className="btn tonal" onClick={() => void copy()}><Icon name="content_copy" small />{t("export.copy")}</button>
-        <button className="btn filled" disabled={busy} onClick={() => void save()}><Icon name="save" small />{t("export.save")}</button>
+        {busy && all
+          ? <button className="btn" onClick={() => void api.cancelQuery(c.id).catch(() => {})}>{t("export.stop")}</button>
+          : <button className="btn" onClick={onClose}>{t("common.cancel")}</button>}
+        <button className="btn tonal" disabled={all || busy} onClick={() => void copy()}><Icon name="content_copy" small />{t("export.copy")}</button>
+        <button className="btn filled" disabled={busy} onClick={() => void save()}>
+          <Icon name={busy ? "progress_activity" : "save"} small />{t(busy && all ? "export.exporting" : "export.save")}</button>
       </>}>
       <p className="muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <span className="env-tag" style={{ color: envColor(c.env), borderColor: envColor(c.env) }}>{t(`env.${c.env}` as MessageKey)}</span>
-        {t("export.summary", { rows: rows.length.toLocaleString("en-US"), columns: columns.length, name: c.name })}
+        {all ? t("export.summaryAll", { columns: columns.length, name: c.name })
+          : t("export.summary", { rows: rows.length.toLocaleString("en-US"), columns: columns.length, name: c.name })}
       </p>
       <div className="seg" role="radiogroup" aria-label={t("export.format")}>
         {FORMATS.map((f) => (
@@ -79,6 +110,14 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, onC
             {t(`export.format.${f}` as MessageKey)}</button>
         ))}
       </div>
+      {pageable && partial && (
+        <div className="seg" role="radiogroup" aria-label={t("export.scope")} style={{ marginTop: 12, marginLeft: 8 }}>
+          <button role="radio" aria-checked={!all} className={!all ? "on" : ""} onClick={() => setScope("loaded")}>
+            {t("export.scope.loaded", { count: rows.length.toLocaleString("en-US") })}</button>
+          <button role="radio" aria-checked={all} className={all ? "on" : ""} disabled={!allPossible} onClick={() => setScope("all")}
+            title={allPossible ? undefined : t("export.scope.allFormats")}>{t("export.scope.all")}</button>
+        </div>
+      )}
       {(format === "csv" || format === "tsv") && (
         <label className="muted" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 12, fontSize: 13 }}>
           <input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} />{t("export.header")}</label>
@@ -89,8 +128,9 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, onC
         </div>
       )}
       <pre className="sq-preview">{preview}{rows.length > PREVIEW_ROWS ? "…\n" : ""}</pre>
-      {truncated && <div className="note-box warn"><Icon name="warning" /><div>{t("export.truncated", { count: rows.length.toLocaleString("en-US") })}</div></div>}
-      {lossy.length > 0 && <div className="note-box warn"><Icon name="warning" /><div>{t("export.lossy", { columns: lossy.join(", ") })}</div></div>}
+      {all && <div className="note-box"><Icon name="info" /><div>{t(c.env === "prod" ? "export.allProd" : "export.allNote")}</div></div>}
+      {partial && !all && <div className="note-box warn"><Icon name="warning" /><div>{t(pageable ? "export.loadedOnly" : "export.truncated", { count: rows.length.toLocaleString("en-US") })}</div></div>}
+      {lossy.length > 0 && !all && <div className="note-box warn"><Icon name="warning" /><div>{t("export.lossy", { columns: lossy.join(", ") })}</div></div>}
       {c.env === "prod" && <div className="note-box"><Icon name="info" /><div>{t("export.prodNote")}</div></div>}
       {error && <div className="note-box warn" role="alert"><Icon name="error" /><div>{error}</div></div>}
     </Dialog>

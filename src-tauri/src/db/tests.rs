@@ -1456,6 +1456,136 @@ mod grid_edit {
 }
 
 #[tokio::test]
+async fn pages_and_full_exports_re_run_reads_safely() {
+    use crate::db::reread::ExportFormat;
+    let _ddl = SCHEMA_DDL.lock().await;
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "DROP SCHEMA IF EXISTS socviewer_page CASCADE",
+        "CREATE SCHEMA socviewer_page",
+        "CREATE TABLE socviewer_page.t AS SELECT g AS id, 'row ' || g AS note FROM generate_series(1, 5000) g",
+        "CREATE SEQUENCE socviewer_page.s",
+        "CREATE FUNCTION socviewer_page.bump() RETURNS bigint LANGUAGE sql VOLATILE AS 'SELECT nextval(''socviewer_page.s'')'",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let q = "SELECT id, note FROM socviewer_page.t ORDER BY id -- trailing comment";
+    for s in [&rw, &ro] {
+        let page = s.fetch_page(q, 1000, 1000).await.unwrap();
+        assert_eq!(page.rows.len(), 1000);
+        assert_eq!(page.rows[0][0], json!(1001));
+        assert!(page.truncated, "more rows follow");
+        let last = s.fetch_page(q, 4500, 1000).await.unwrap();
+        assert_eq!((last.rows.len(), last.truncated), (500, false));
+        assert_eq!(last.columns[0].table_oid, page.columns[0].table_oid);
+    }
+    // Re-running cannot repeat a side effect, even on a read-write session.
+    assert!(
+        rw.fetch_page("SELECT socviewer_page.bump()", 0, 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        rw.fetch_page("SELECT nextval('socviewer_page.s')", 0, 10)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        scalar(&rw, "SELECT is_called FROM socviewer_page.s").await,
+        json!(false)
+    );
+    for sql in [
+        "DELETE FROM socviewer_page.t RETURNING *",
+        "SELECT 1; SELECT 2",
+        "SHOW search_path",
+    ] {
+        assert!(rw.fetch_page(sql, 0, 10).await.is_err(), "{sql}");
+    }
+    // Not inside the user's own transaction.
+    rw.execute("BEGIN").await.unwrap();
+    assert!(rw.fetch_page(q, 0, 10).await.is_err());
+    rw.execute("ROLLBACK").await.unwrap();
+
+    // Full export: every row, past the grid's limits, straight to a file.
+    let dir = std::env::temp_dir().join(format!("socviewer-export-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = dir.join("t.csv");
+    let summary = ro
+        .export_all(q, ExportFormat::Csv, true, &csv)
+        .await
+        .unwrap();
+    let text = std::fs::read_to_string(&csv).unwrap();
+    assert_eq!(text.lines().count(), 5001, "header + every row");
+    assert!(text.starts_with("id,note\n1,row 1\n"), "{}", &text[..40]);
+    assert_eq!(summary.bytes as usize, text.len());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&csv).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let tsv = dir.join("t.tsv");
+    rw.export_all(q, ExportFormat::Tsv, false, &tsv)
+        .await
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&tsv)
+            .unwrap()
+            .starts_with("1\trow 1\n")
+    );
+    let js = dir.join("t.json");
+    let summary = rw
+        .export_all(q, ExportFormat::Json, true, &js)
+        .await
+        .unwrap();
+    let parsed: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
+    assert_eq!((parsed.len(), summary.rows), (5000, Some(5000)));
+    assert_eq!(parsed[0], json!({"id": 1, "note": "row 1"}));
+    // A failure half-way leaves no partial file behind.
+    let broken = dir.join("broken.csv");
+    let failing = "SELECT 1 / (g - 4000) FROM generate_series(1, 5000) g";
+    assert!(
+        ro.export_all(failing, ExportFormat::Csv, true, &broken)
+            .await
+            .is_err()
+    );
+    assert!(!broken.exists());
+    assert!(
+        rw.export_all(
+            "SELECT socviewer_page.bump()",
+            ExportFormat::Csv,
+            true,
+            &broken
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        scalar(&rw, "SELECT is_called FROM socviewer_page.s").await,
+        json!(false)
+    );
+    // The sessions are fine afterwards.
+    assert_eq!(scalar(&ro, "SELECT 1").await, json!(1));
+    assert_eq!(
+        scalar(&rw, "SHOW transaction_read_only").await,
+        json!("off")
+    );
+    std::fs::remove_dir_all(dir).ok();
+    rw.execute("DROP SCHEMA socviewer_page CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {
         return;

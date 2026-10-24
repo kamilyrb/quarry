@@ -18,6 +18,7 @@ pub mod estimate;
 pub mod graph;
 pub mod health;
 pub mod metadata;
+pub mod reread;
 pub mod structure;
 mod value;
 
@@ -46,6 +47,7 @@ pub use estimate::Estimate;
 pub use graph::SchemaGraph;
 pub use health::Health;
 pub use metadata::{ColumnInfo, SchemaTree};
+pub use reread::{ExportFormat, ExportSummary};
 pub use structure::RelationDetails;
 use value::Cell;
 
