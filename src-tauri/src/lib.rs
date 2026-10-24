@@ -14,6 +14,7 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
@@ -54,6 +55,7 @@ pub fn run() {
             commands::list_saved_queries,
             commands::save_query,
             commands::delete_saved_query,
+            commands::export_to_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

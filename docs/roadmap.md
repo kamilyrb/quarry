@@ -47,12 +47,15 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   diyagramları, Health, kayıtlı sorgular. Hiçbir giriş SQL çalıştırmaz; ortam etiketi her girişte.
 - **Tahmini etkilenecek satır** (ADR-0024): yazma onay dialogunda `EXPLAIN` (ANALYZE yok) tahmini; kullanıcının
   oturumunda ayrı bir READ ONLY + ROLLBACK transaction'ında, açık kullanıcı transaction'ı varsa yapılmaz.
-- Testler: **102 Rust** (38'i gerçek PostgreSQL ister, yoksa atlanır) + **72 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0024). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Export** (ADR-0025): sonuç panelindeki indirme düğmesi; CSV, TSV, JSON, Markdown, SQL INSERT; kopyala ya da
+  native "Kaydet" dialogu (Rust tarafında açılır, dosya 0600). Kesilmiş sonuç ve kayıplı kolon (bytea, bilinmeyen
+  tip) uyarıları. XLSX ve sunucu tarafı tam export yok.
+- Testler: **102 Rust** (38'i gerçek PostgreSQL ister, yoksa atlanır) + **78 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0025). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular ve komut paleti native uygulamada denenmedi (Health
-   denendi).
+1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini ve export (native "Kaydet"
+   dialogu dahil) native uygulamada denenmedi (Health denendi).
 2. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
@@ -95,7 +98,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Tablo yapısı ve DDL ✅ | 🟡 | ADR-0019; üretilen DDL'de yetki, sahiplik, policy, partition yok |
 | Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular ✅ | 🟢 | Lokal SQLite (ADR-0018, ADR-0022) |
 | Komut paleti (⌘K) ✅ | 🟢 | ADR-0023 |
-| Export: CSV, JSON, SQL INSERT, Markdown, XLSX | 🟢 | |
+| Export: CSV, JSON, SQL INSERT, Markdown ✅, XLSX | 🟢 | ADR-0025; XLSX ve sunucu tarafı tam export sonra |
 | SSH tüneli, SSL | 🟡 | `russh` |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |

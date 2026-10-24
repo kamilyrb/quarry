@@ -295,6 +295,50 @@ pub fn delete_saved_query(history: State<'_, History>, id: String) -> AppResult<
     history.delete_saved_query(&id)
 }
 
+/// Saves an export (ADR-0025). The native save dialog is opened here, so the file path always comes
+/// from the user's own choice in the OS dialog, never from the webview. `None` if they cancelled.
+/// The file is private (0600): exports usually hold customer data.
+#[tauri::command]
+pub async fn export_to_file(
+    app: tauri::AppHandle,
+    file_name: String,
+    contents: String,
+) -> AppResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    // Only a suggested name: no directories from the caller.
+    let name = std::path::Path::new(&file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export.txt")
+        .to_string();
+    let ext = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt")
+        .to_string();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(&name)
+        .add_filter(ext.to_uppercase(), &[ext.as_str()])
+        .save_file(move |p| {
+            let _ = tx.send(p);
+        });
+    let Some(chosen) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|e| AppError::Invalid(format!("cannot save there: {e}")))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    use std::io::Write;
+    options.open(&path)?.write_all(contents.as_bytes())?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// The newest audit events, newest first (read-only view of the log, ADR-0016).
 #[tauri::command]
 pub fn read_audit_log(

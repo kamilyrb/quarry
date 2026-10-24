@@ -423,6 +423,8 @@ export interface Api {
   /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */
   listHistory(query?: HistoryQuery): Promise<HistoryEntry[]>;
   clearHistory(): Promise<void>;
+  /** Opens the native save dialog and writes `contents` there (0600); the saved path, or null if cancelled. */
+  exportToFile(fileName: string, contents: string): Promise<string | null>;
   listSavedQueries(): Promise<SavedQuery[]>;
   /** Creates or updates; names are unique per folder. Never runs anything. */
   saveQuery(query: SavedQueryInput): Promise<SavedQuery>;

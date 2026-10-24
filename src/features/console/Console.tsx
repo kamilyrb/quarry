@@ -10,6 +10,7 @@ import { envColor, isUnlocked } from "../../safety/environment";
 import { formatRemaining } from "../../components/useNow";
 import { emptyRun, useApp, type ConsoleTab } from "../../state/store";
 import { ResultGrid } from "./ResultGrid";
+import { ExportDialog } from "../export/ExportDialog";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import {
   blockReason, byteToUtf16, confirmReasons, errorOffset, statementAt, toEditor, type ConfirmReason, type EditorStatement,
@@ -34,6 +35,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   const editor = useRef<SqlEditorHandle>(null);
   const [panel, setPanel] = useState<"results" | "messages">("results");
   const [pending, setPending] = useState<Pending | null>(null);
+  const [exporting, setExporting] = useState(false);
   /** Guards against a second ⌘↵ while the first is still being classified. */
   const preparing = useRef(false);
   const mode = session?.mode ?? (opensReadOnly(connection) ? "read-only" : "read-write");
@@ -224,6 +226,10 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           </button>
           <span className="sp" />
           <span className="lbl">{run.running ? t("console.running") : info}</span>
+          {!run.running && run.result && run.result.columns.length > 0 && (
+            <button className="icon-btn" title={t("export.title")} aria-label={t("export.title")} onClick={() => setExporting(true)}>
+              <Icon name="download" /></button>
+          )}
         </div>
         <div className="pbody">
           {panel === "results" ? renderResults() : (
@@ -233,6 +239,10 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           )}
         </div>
       </div>
+      {exporting && run.result && (
+        <ExportDialog connection={connection} columns={run.result.columns} rows={run.result.rows} truncated={run.result.truncated}
+          sql={run.last?.text ?? ""} onClose={() => setExporting(false)} />
+      )}
       {pending && (
         <RiskConfirm connection={connection} statement={pending.statement} text={pending.text} reasons={pending.reasons}
           prodWrite={pending.prodWrite} onCancel={() => setPending(null)}

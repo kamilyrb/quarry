@@ -29,6 +29,7 @@ export const tauriApi: Api = {
   listHistory: (query = {}) => invoke("list_history", { ...query }),
   clearHistory: () => invoke("clear_history"),
   readAuditLog: (limit) => invoke("read_audit_log", { limit }),
+  exportToFile: (fileName, contents) => invoke("export_to_file", { fileName, contents }),
   listSavedQueries: () => invoke("list_saved_queries"),
   saveQuery: (query) => invoke("save_query", { query }),
   deleteSavedQuery: (id) => invoke("delete_saved_query", { id }),

@@ -408,5 +408,22 @@
   "estimate.rows": "Planner estimate: about {count} row(s) matched by this statement.",
   "estimate.note": "Not an exact count, and rows changed by ON DELETE / ON UPDATE CASCADE, triggers or rules are not included. The statement was not run.",
   "estimate.openTransaction": "No row estimate: a transaction is open in this session.",
-  "estimate.unavailable": "No row estimate available."
+  "estimate.unavailable": "No row estimate available.",
+  "export.title": "Export result",
+  "export.summary": "{rows} rows × {columns} columns from {name}",
+  "export.format": "Format",
+  "export.format.csv": "CSV",
+  "export.format.tsv": "TSV",
+  "export.format.json": "JSON",
+  "export.format.markdown": "Markdown",
+  "export.format.sql": "SQL INSERT",
+  "export.header": "Header row",
+  "export.table": "Table name for the INSERT statements",
+  "export.copy": "Copy",
+  "export.save": "Save…",
+  "export.copied": "Copied {count} rows to the clipboard.",
+  "export.saved": "Saved {count} rows to {path}.",
+  "export.truncated": "Only the {count} rows that were fetched are exported; more rows exist. Raise the row limit and run again to export more.",
+  "export.lossy": "Not exported in full: {columns}. The grid shows bytea as a preview of the first 256 bytes and types it cannot decode as <type>.",
+  "export.prodNote": "This is production data. The saved file is readable only by you, but where you keep it and who you share it with is up to you."
 }

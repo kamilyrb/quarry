@@ -373,6 +373,14 @@ export function createMockApi(initial: Workspace = sample): Api {
     async readAuditLog(limit = 500) {
       return structuredClone(audit.slice(0, limit));
     },
+    async exportToFile(fileName, contents) {
+      // The browser preview downloads instead of showing a save dialog.
+      const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: fileName });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return `Downloads/${fileName}`;
+    },
     async listSavedQueries() {
       const key = (q: SavedQuery) => `${q.folder.toLowerCase()}\u0000${q.name.toLowerCase()}`;
       return structuredClone([...saved].sort((a, b) => key(a).localeCompare(key(b))));
