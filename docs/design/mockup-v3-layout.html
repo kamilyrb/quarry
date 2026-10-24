@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocViewer · layout alternatives</title>
+<!-- Kamil's feedback (2026-10-24): the screen feels crowded; colours were not the point.
+     Same palette everywhere; only structure changes. Every fact is shown once, where it is used. -->
+<link rel="stylesheet" href="../../node_modules/material-symbols/outlined.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/jetbrains-mono/400.css">
+<style>
+:root {
+  --bg: #1e1f22; --panel: #232427; --panel-2: #2b2d30; --line: #34363b; --line-soft: #2a2c30;
+  --text: #dfe1e5; --muted: #8c8f94; --faint: #64676d; --accent: #3574f0; --hover: #ffffff0c; --sel: #ffffff12;
+  --prod: #e0524c; --prod-soft: #e0524c1c; --staging: #e8a33d; --dev: #5fb865; --local: #8c8f94; --warn: #e8a33d;
+  --kw: #cf8e6d; --str: #6aab73; --num: #2aacb8; --fn: #56a8f5; --com: #7a7e85;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: #000; color: var(--text); font: 13px/1.4 var(--font); -webkit-font-smoothing: antialiased; }
+.ms { font-family: "Material Symbols Outlined"; font-size: 17px; line-height: 1; font-variation-settings: "wght" 300; vertical-align: middle; user-select: none; }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.sp { flex: 1; }
+
+.picker { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; gap: 4px; background: #222; padding: 4px; border-radius: 8px; font: 12px -apple-system, sans-serif; white-space: nowrap; }
+.picker button { border: 0; background: none; color: #bbb; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
+.picker button.on { background: #444; color: #fff; } .picker .sep { width: 1px; background: #444; margin: 4px 2px; }
+.note { position: fixed; right: 16px; bottom: 16px; width: 300px; z-index: 90; background: #111; border: 1px solid #333; border-radius: 8px; padding: 10px 12px; font: 12px/1.5 -apple-system, sans-serif; color: #bbb; }
+.note b { color: #fff; } .note ul { margin: 6px 0 0; padding-left: 16px; }
+
+/* window */
+.win { position: fixed; inset: 52px 332px 16px 16px; display: flex; flex-direction: column; background: var(--bg); border-radius: 10px; overflow: hidden;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--prod) 75%, transparent), 0 20px 60px #0009; }
+body.unlocked .win { box-shadow: 0 0 0 3px var(--prod), 0 20px 60px #0009; }
+.iconbtn { width: 26px; height: 26px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); border-radius: 4px; cursor: pointer; flex: none; }
+.iconbtn:hover { background: var(--hover); color: var(--text); }
+.lights { display: flex; gap: 8px; padding: 0 12px; flex: none; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i+i { background: #febc2e; } .lights i+i+i { background: #28c840; }
+
+/* title bar */
+.title { display: flex; align-items: center; gap: 8px; height: 38px; padding-right: 8px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+.switcher { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; border-radius: 4px; cursor: pointer; }
+.switcher:hover { background: var(--hover); } .switcher .m { color: var(--muted); }
+.envbadge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: .03em;
+  color: var(--prod); background: var(--prod-soft); cursor: pointer; }
+.envbadge .warn { color: var(--warn); font-size: 14px; margin-left: 2px; }
+body.unlocked .envbadge { color: #fff; background: var(--prod); }
+
+/* unlock strip: only when writes are possible */
+.strip { display: none; align-items: center; gap: 8px; height: 30px; padding: 0 12px; background: var(--prod); color: #fff; font-size: 12.5px; flex: none; }
+body.unlocked .strip { display: flex; } .strip b { font-weight: 600; } .strip .mono { font-family: var(--mono); }
+.strip button { border: 1px solid #ffffff80; background: none; color: #fff; height: 22px; padding: 0 8px; border-radius: 4px; font: inherit; cursor: pointer; }
+
+.body { flex: 1; display: flex; min-height: 0; }
+.side { width: 230px; flex: none; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+body.noside .side { display: none; }
+.side-head { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 4px 0 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.envsel { display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 400; color: var(--muted); cursor: pointer; }
+.envsel:hover { background: var(--hover); }
+.tree { overflow: auto; padding: 2px 0 8px; }
+.node { display: flex; align-items: center; gap: 7px; height: 24px; padding-right: 10px; white-space: nowrap; }
+.node:hover { background: var(--hover); } .node.sel { background: var(--sel); }
+.node .tw { width: 14px; font-size: 15px; color: var(--faint); } .node .grp { color: var(--muted); }
+.node .lock { font-size: 13px; color: var(--prod); margin-left: auto; }
+
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.tabs { display: flex; align-items: stretch; height: 34px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; }
+.tab { display: flex; align-items: center; gap: 7px; padding: 0 6px 0 12px; color: var(--muted); position: relative; border-right: 1px solid var(--line-soft); }
+.tab.on { color: var(--text); background: var(--bg); } .tab.on::after { content: ""; position: absolute; inset: auto 0 -1px; height: 1px; background: var(--bg); }
+.tab::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: var(--c); }
+.tab .x { font-size: 14px; color: var(--faint); width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px; }
+.title .tabs { height: 38px; border: 0; background: none; flex: 1; min-width: 0; }
+.title .tab { border: 0; } .title .tab.on { background: var(--bg); border-radius: 6px 6px 0 0; margin-top: 6px; }
+
+.toolbar { display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 8px; flex: none; }
+.run { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px 0 8px; border: 0; border-radius: 4px; background: var(--accent); color: #fff; font: 500 12.5px var(--font); cursor: pointer; }
+.run kbd { font: 11px var(--font); opacity: .65; margin-left: 4px; }
+.ro { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 4px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.ro:hover { background: var(--hover); } .ro .ms { font-size: 15px; color: var(--prod); }
+body.unlocked .ro { color: var(--prod); }
+
+.editor { flex: 1.1; display: grid; grid-template-columns: 40px 1fr; font: 12.5px/20px var(--mono); padding: 4px 0; min-height: 0; border-top: 1px solid var(--line-soft); }
+.gut { color: var(--faint); text-align: right; padding-right: 12px; } .code div { white-space: pre; } .code .cur { background: var(--hover); }
+.k { color: var(--kw); } .n { color: var(--num); } .f { color: var(--fn); } .c { color: var(--com); font-style: italic; }
+.squig { text-decoration: underline wavy #f75464; text-underline-offset: 3px; }
+
+.results { flex: 1; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); }
+.rhead { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 12px; font-size: 12px; color: var(--muted); flex: none; }
+.rhead .on { color: var(--text); } .rhead .tabbtn { cursor: pointer; }
+.gridwrap { overflow: auto; flex: 1; min-height: 0; }
+table { border-collapse: separate; border-spacing: 0; font: 12px var(--mono); min-width: 100%; }
+th, td { height: 24px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; text-align: left; }
+th { position: sticky; top: 0; background: var(--bg); font: 600 12px var(--font); color: var(--muted); border-bottom-color: var(--line); }
+td.rn, th.rn { width: 40px; text-align: right; color: var(--faint); } td.num { text-align: right; color: var(--num); } td.null { color: var(--faint); font-style: italic; }
+tr:hover td { background: var(--hover); }
+
+/* popover for the env badge */
+.pop { position: absolute; top: 40px; right: 10px; width: 330px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 40px #0009; padding: 12px; font-size: 12.5px; display: none; z-index: 10; }
+.pop.show { display: block; } .pop h4 { margin: 0 0 6px; font-size: 13px; display: flex; align-items: center; gap: 6px; } .pop p { margin: 4px 0; color: var(--muted); }
+.pop .w { display: flex; gap: 6px; color: var(--text); margin-top: 8px; } .pop .w .ms { color: var(--warn); font-size: 15px; }
+.pop .act { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.pop .act button { white-space: nowrap; flex: none; height: 24px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--prod); background: none; color: var(--prod); font: 500 12px var(--font); cursor: pointer; }
+
+/* layout 3: editor-first, no sidebar; connection lives in the tab */
+body[data-l="3"] .side { display: none; }
+</style>
+</head>
+<body data-l="1">
+<div class="picker" id="picker">
+  <button data-l="1" class="on">1 · Sakin</button><button data-l="2">2 · Sekmeler başlıkta</button><button data-l="3">3 · Önce editör</button>
+  <span class="sep"></span><button id="unlock">Yazma açık (unlock)</button><button id="popBtn">Prod detayı</button>
+</div>
+
+<div class="note" id="note"></div>
+
+<div class="win" id="win"></div>
+
+<script>
+const rows = Array.from({ length: 40 }, (_, i) => `<tr><td class="rn">${i + 1}</td><td class="num">${i + 1}</td><td>user${i + 1}@example.com</td><td>2026-10-23 22:20:56.214+00</td><td class="null">NULL</td></tr>`).join("");
+
+const tree = `
+  <div class="node" style="padding-left:6px"><span class="ms tw">expand_more</span><span class="grp">SOCRadar Platform</span></div>
+  <div class="node" style="padding-left:20px"><span class="ms tw">chevron_right</span><span class="grp">EU Region</span></div>
+  <div class="node" style="padding-left:34px"><span class="tw"></span><span class="dot" style="background:var(--dev)"></span>dev</div>
+  <div class="node" style="padding-left:34px"><span class="tw"></span><span class="dot" style="background:var(--staging)"></span>staging</div>
+  <div class="node" style="padding-left:34px"><span class="tw"></span><span class="dot" style="background:var(--prod)"></span>prod<span class="ms lock">lock</span></div>
+  <div class="node" style="padding-left:6px"><span class="ms tw">expand_more</span><span class="grp">Analytics</span></div>
+  <div class="node" style="padding-left:20px"><span class="tw"></span><span class="dot" style="background:var(--dev)"></span>warehouse-dev</div>
+  <div class="node" style="padding-left:20px"><span class="tw"></span><span class="dot" style="background:var(--prod)"></span>warehouse<span class="ms lock">lock</span></div>
+  <div class="node" style="padding-left:6px"><span class="ms tw">expand_more</span><span class="grp">test group</span></div>
+  <div class="node sel" style="padding-left:20px"><span class="tw"></span><span class="dot" style="background:var(--prod)"></span>test-pw<span class="ms lock">lock</span></div>`;
+
+const side = `<aside class="side">
+  <div class="side-head">Connections<span class="sp"></span>
+    <span class="envsel"><span class="ms" style="font-size:14px">filter_list</span>All</span>
+    <button class="iconbtn" title="Search"><span class="ms">search</span></button>
+    <button class="iconbtn" title="New connection or group"><span class="ms">add</span></button></div>
+  <div class="tree">${tree}</div></aside>`;
+
+const switcher = `<div class="switcher"><span class="dot" style="background:var(--prod)"></span>test-pw<span class="m">postgres</span><span class="ms" style="font-size:15px;color:var(--muted)">unfold_more</span></div>`;
+const badge = () => `<span class="envbadge" id="badge"><span class="ms" style="font-size:13px">${document.body.classList.contains("unlocked") ? "lock_open" : "lock"}</span>PROD<span class="ms warn" title="Role has dangerous privileges">warning</span></span>`;
+const tabsHtml = (inTitle) => `<div class="tabs">
+  <div class="tab on" style="--c:var(--prod)">${inTitle ? `<span class="dot" style="background:var(--prod)"></span>test-pw` : "console"}<span class="ms x">close</span></div>
+  <div class="tab" style="--c:var(--dev)">${inTitle ? `<span class="dot" style="background:var(--dev)"></span>dev` : "console 2"}<span class="ms x">close</span></div>
+  <button class="iconbtn" style="align-self:center;margin-left:4px"><span class="ms">add</span></button></div>`;
+const toolbar = `<div class="toolbar">
+  <button class="run"><span class="ms" style="font-size:16px">play_arrow</span>Run<kbd>⌘↵</kbd></button>
+  <button class="iconbtn" title="Cancel" style="opacity:.4"><span class="ms">stop</span></button>
+  <span class="sp"></span>
+  <span class="ro" id="ro"><span class="ms">${document.body.classList.contains("unlocked") ? "lock_open" : "lock"}</span>${document.body.classList.contains("unlocked") ? "Writes unlocked · 9:41" : "Read-only"}</span>
+  <button class="iconbtn" title="More"><span class="ms">more_horiz</span></button></div>`;
+const editor = `<div class="editor"><div class="gut">1<br>2<br>3<br>4<br>5</div><div class="code">
+  <div><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> users;</div>
+  <div class="cur"><span class="k">SELECT</span> * <span class="k">FROM</span> users;</div>
+  <div><span class="squig"><span class="k">DELETE FROM</span> users</span>;</div>
+  <div><span class="k">SET</span> default_transaction_read_only = <span class="k">off</span>;</div>
+  <div><span class="k">SELECT</span> <span class="n">1</span>/<span class="n">0</span>;</div></div></div>`;
+const results = `<div class="results"><div class="rhead"><span class="tabbtn on">Results</span><span class="tabbtn">Messages</span><span class="sp"></span>
+  <span>first 1,000 rows · more available · 8 ms</span><button class="iconbtn"><span class="ms">download</span></button></div>
+  <div class="gridwrap"><table><thead><tr><th class="rn"></th><th>id</th><th>email</th><th>created_at</th><th>deleted_at</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+const strip = `<div class="strip"><span class="ms">warning</span><b>Writes unlocked on test-pw</b><span>· every write asks for confirmation · locks again in</span><span class="mono">9:41</span><span class="sp"></span><button>Lock now</button></div>`;
+const pop = () => `<div class="pop" id="pop"><h4><span class="dot" style="background:var(--prod)"></span>Production · test-pw</h4>
+  <p>localhost:55432 · postgres · user postgres</p>
+  <p>Read-only: blocked by the app and by a PostgreSQL READ ONLY transaction.</p>
+  <div class="w"><span class="ms">warning</span><div>Superuser role. Read-only protections cannot stop everything its functions can do (pg_signal_backend, pg_write_all_data, dblink).</div></div>
+  <div class="act"><span style="color:var(--muted);font-size:12px">PostgreSQL 16.15 · no TLS (localhost)</span><button>${document.body.classList.contains("unlocked") ? "Lock now" : "Unlock writes…"}</button></div></div>`;
+
+const notes = {
+  "1": `<b>1 · Sakin</b>: bugünkü yerleşim, tekrarlar çıkarılmış hali.<ul>
+    <li>Navigation rail kalktı (bugün sadece Explorer çalışıyor; diğerleri gelince geri gelir).</li>
+    <li>Prod 8 yerde değil 3 yerde: pencere çerçevesi, başlıktaki rozet, sekme rengi. Ağaçta kilit ikonu.</li>
+    <li>Kırmızı şerit sadece yazma açıkken çıkar (üstten "Writes unlocked"). Read-only'de bir şey ters gidemez, sessiz kalır.</li>
+    <li>Yetki uyarıları, host, sürüm, TLS: rozetteki ⚠'ya tıklayınca açılan panelde, kalıcı bir satırda değil.</li>
+    <li>Explorer: tek başlık (filtre / arama / +). Satırlarda etiket ve sayı yok.</li>
+    <li>Durum çubuğu yok. "İlk 1000 satır" notu sonuç başlığına girdi.</li></ul>
+    <p>Editörün üstündeki satır sayısı: <b>3</b> (şu an 5–6).</p>`,
+  "2": `<b>2 · Sekmeler başlıkta</b>: Zed / Safari gibi.<ul>
+    <li>1'deki her şey, artı: sekmeler başlık çubuğuna taşındı, bir satır daha az.</li>
+    <li>Sekme = bağlantı (nokta + ad). Aynı bağlantıya ikinci konsol, sekme değil bölünmüş görünüm olur.</li></ul>
+    <p>Editörün üstündeki satır sayısı: <b>2</b>.</p>`,
+  "3": `<b>3 · Önce editör</b>: kenar çubuğu varsayılan olarak gizli (⌘B ile açılır).<ul>
+    <li>Bağlantı başlıktaki seçiciden ya da ⌘K'dan seçilir, komut paleti gibi.</li>
+    <li>SQL ve sonuçlara en fazla yer; laptop ekranında iyi.</li>
+    <li>Risk: yeni kullanıcı için daha az keşfedilebilir; ağaç bir kısayol uzakta.</li></ul>
+    <p>Editörün üstündeki satır sayısı: <b>2</b>, kenar çubuğu yok.</p>`,
+};
+
+function render() {
+  const l = document.body.dataset.l, win = document.getElementById("win");
+  const titleTabs = l === "2";
+  win.innerHTML = `
+    <div class="title"><div class="lights"><i></i><i></i><i></i></div>
+      ${titleTabs ? tabsHtml(true) : switcher + '<span class="sp"></span>'}
+      <button class="iconbtn" title="Search (⌘K)"><span class="ms">search</span></button>
+      ${badge()}
+    </div>
+    ${strip}
+    <div class="body">${l === "3" ? "" : side}
+      <div class="main">${titleTabs ? "" : tabsHtml(false)}${toolbar}${editor}${results}</div>
+    </div>${pop()}`;
+  document.getElementById("note").innerHTML = notes[l];
+  document.getElementById("badge").onclick = () => document.getElementById("pop").classList.toggle("show");
+}
+document.getElementById("picker").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "unlock") { document.body.classList.toggle("unlocked"); b.classList.toggle("on"); render(); return; }
+  if (b.id === "popBtn") { document.getElementById("pop").classList.toggle("show"); b.classList.toggle("on"); return; }
+  document.body.dataset.l = b.dataset.l;
+  document.querySelectorAll("#picker [data-l]").forEach((x) => x.classList.toggle("on", x === b));
+  render();
+});
+render();
+</script>
+</body>
+</html>

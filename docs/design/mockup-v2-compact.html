@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocViewer · compact directions</title>
+<!-- Design exploration after Kamil's feedback (2026-10-24): the Material 3 shapes felt soft and generic.
+     Two compact directions on the same screen. Open directly in a browser; icons load from node_modules. -->
+<link rel="stylesheet" href="../../node_modules/material-symbols/outlined.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/jetbrains-mono/400.css">
+<style>
+/* ---------- Direction A: JetBrains / DataGrip (dense, 3px corners) ---------- */
+body[data-v="a"] {
+  --bg: #1e1f22; --panel: #2b2d30; --panel-2: #313338; --line: #393b40; --line-soft: #2f3136;
+  --text: #dfe1e5; --muted: #8c8f94; --faint: #6f737a; --accent: #3574f0; --accent-text: #fff; --hover: #ffffff0d; --sel: #2e436e;
+  --r: 3px; --r-lg: 6px; --h: 24px; --h-in: 26px; --fs: 12.5px; --row: 22px; --gap: 6px;
+  --prod: #e0524c; --prod-soft: #e0524c1f; --staging: #e8a33d; --dev: #5fb865; --local: #8c8f94; --warn: #e8a33d; --err: #f75464;
+  --kw: #cf8e6d; --str: #6aab73; --num: #2aacb8; --fn: #56a8f5; --com: #7a7e85;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+body[data-v="a"][data-t="light"] {
+  --bg: #ffffff; --panel: #f7f8fa; --panel-2: #ebecf0; --line: #dfe1e5; --line-soft: #ebecf0;
+  --text: #1e1f22; --muted: #6c707e; --faint: #9a9da8; --hover: #0000000a; --sel: #d5e1ff;
+  --prod: #d43c36; --prod-soft: #d43c3614; --kw: #0033b3; --str: #067d17; --num: #1750eb; --fn: #00627a; --com: #8c8c8c;
+}
+/* ---------- Direction B: Linear / Vercel (neutral, 6px corners) ---------- */
+body[data-v="b"] {
+  --bg: #0e0f11; --panel: #141518; --panel-2: #1b1c20; --line: #ffffff14; --line-soft: #ffffff0b;
+  --text: #ececef; --muted: #8a8f98; --faint: #5d626b; --accent: #ececef; --accent-text: #0e0f11; --hover: #ffffff0a; --sel: #ffffff12;
+  --r: 6px; --r-lg: 10px; --h: 28px; --h-in: 32px; --fs: 13px; --row: 28px; --gap: 8px;
+  --prod: #f2555a; --prod-soft: #f2555a17; --staging: #f0a43c; --dev: #4cc38a; --local: #8a8f98; --warn: #f0a43c; --err: #f2555a;
+  --kw: #c792ea; --str: #a5d6a7; --num: #f78c6c; --fn: #82aaff; --com: #5d626b;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+body[data-v="b"][data-t="light"] {
+  --bg: #ffffff; --panel: #fafafa; --panel-2: #f2f2f3; --line: #0000000f; --line-soft: #00000008;
+  --text: #18181b; --muted: #71717a; --faint: #a1a1aa; --accent: #18181b; --accent-text: #fff; --hover: #00000008; --sel: #0000000d;
+  --prod: #dc2626; --prod-soft: #dc262610; --kw: #7c3aed; --str: #15803d; --num: #c2410c; --fn: #1d4ed8; --com: #a1a1aa;
+}
+/* ---------- Direction C: macOS native (Xcode / Finder) ---------- */
+body[data-v="c"] {
+  --bg: #1e1e1e; --panel: #282828; --panel-2: #323232; --line: #3a3a3a; --line-soft: #2e2e2e;
+  --text: #e5e5e5; --muted: #9b9b9b; --faint: #6e6e6e; --accent: #0a84ff; --accent-text: #fff; --hover: #ffffff0f; --sel: #0a84ff40;
+  --r: 5px; --r-lg: 10px; --h: 22px; --h-in: 24px; --fs: 13px; --row: 24px; --gap: 6px;
+  --prod: #ff453a; --prod-soft: #ff453a1c; --staging: #ff9f0a; --dev: #30d158; --local: #98989d; --warn: #ff9f0a; --err: #ff453a;
+  --kw: #fc5fa3; --str: #fc6a5d; --num: #d0bf69; --fn: #67b7a4; --com: #6c7986;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+body[data-v="c"][data-t="light"] {
+  --bg: #ffffff; --panel: #f5f5f7; --panel-2: #e8e8ed; --line: #d2d2d7; --line-soft: #e5e5ea;
+  --text: #1d1d1f; --muted: #6e6e73; --faint: #aeaeb2; --accent: #007aff; --hover: #0000000a; --sel: #007aff2e;
+  --prod: #ff3b30; --prod-soft: #ff3b3014; --kw: #9b2393; --str: #c41a16; --num: #1c00cf; --fn: #326d74; --com: #5d6c79;
+}
+body[data-v="c"] .side { background: color-mix(in srgb, var(--panel) 80%, #4a5a7a 6%); backdrop-filter: blur(20px); }
+body[data-v="c"] .rail { background: color-mix(in srgb, var(--panel) 80%, #4a5a7a 6%); }
+body[data-v="c"] .node.sel { background: var(--accent); color: #fff; } body[data-v="c"] .node.sel .tag.prod { background: #ffffff33; color: #fff; }
+body[data-v="c"] .node { margin: 0 6px; border-radius: 5px; }
+body[data-v="c"] .btn { border: 0; box-shadow: 0 0 0 .5px #0006, 0 1px 1px #0003; background: #5a5a5c; }
+body[data-v="c"][data-t="light"] .btn { background: #fff; }
+body[data-v="c"] .btn.primary { background: var(--accent); }
+body[data-v="c"] .tabs { background: var(--panel-2); }
+body[data-v="c"] .tab.on { background: var(--bg); }
+body[data-v="c"] th, body[data-v="c"] td { border-right: 0; }
+body[data-v="c"] tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 3%, transparent); }
+
+/* ---------- Direction D: TablePlus / minimal (square, monochrome) ---------- */
+body[data-v="d"] {
+  --bg: #16181c; --panel: #16181c; --panel-2: #1d2025; --line: #2a2d33; --line-soft: #21242a;
+  --text: #d6d8dc; --muted: #868a92; --faint: #5b5f66; --accent: #d6d8dc; --accent-text: #16181c; --hover: #ffffff08; --sel: #ffffff10;
+  --r: 1px; --r-lg: 2px; --h: 24px; --h-in: 26px; --fs: 12.5px; --row: 22px; --gap: 4px;
+  --prod: #ef5350; --prod-soft: #ef535014; --staging: #ffa726; --dev: #66bb6a; --local: #868a92; --warn: #ffa726; --err: #ef5350;
+  --kw: #d6d8dc; --str: #9aa5b1; --num: #d6d8dc; --fn: #d6d8dc; --com: #5b5f66;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+body[data-v="d"][data-t="light"] {
+  --bg: #ffffff; --panel: #ffffff; --panel-2: #f4f5f6; --line: #e3e5e8; --line-soft: #eff0f2;
+  --text: #22252a; --muted: #6b7078; --faint: #a3a7ad; --accent: #22252a; --accent-text: #fff; --hover: #00000006; --sel: #0000000c;
+  --prod: #d32f2f; --prod-soft: #d32f2f0d; --kw: #22252a; --str: #6b7078; --num: #22252a; --fn: #22252a; --com: #a3a7ad;
+}
+body[data-v="d"] .k { font-weight: 600; } body[data-v="d"] .badge.prod { background: none; color: var(--prod); box-shadow: inset 0 0 0 1px var(--prod); }
+body[data-v="d"] .tag { background: none !important; padding: 0; } body[data-v="d"] .tab::before { height: 1px; }
+body[data-v="d"] .tab.on::before { height: 2px; } body[data-v="d"] .strip { background: none; border-bottom-color: var(--prod); }
+body[data-v="d"] .notice { background: none; } body[data-v="d"] .callout { background: none; }
+body[data-v="d"] .rail .iconbtn.on { background: none; color: var(--text); box-shadow: inset 2px 0 var(--text); }
+body[data-v="d"] th { text-transform: uppercase; font-size: 10.5px; letter-spacing: .06em; color: var(--muted); }
+
+/* ---------- Direction E: Zed / warm (soft contrast, 4px corners) ---------- */
+body[data-v="e"] {
+  --bg: #1c1b19; --panel: #242320; --panel-2: #2d2b28; --line: #383530; --line-soft: #2c2a26;
+  --text: #e8e4dc; --muted: #a39e93; --faint: #6f6a61; --accent: #c8a46e; --accent-text: #1c1b19; --hover: #ffffff0b; --sel: #c8a46e26;
+  --r: 4px; --r-lg: 8px; --h: 26px; --h-in: 28px; --fs: 13px; --row: 24px; --gap: 6px;
+  --prod: #e5605a; --prod-soft: #e5605a1a; --staging: #e0a458; --dev: #8fb573; --local: #a39e93; --warn: #e0a458; --err: #e5605a;
+  --kw: #c792b5; --str: #a3be8c; --num: #d4a373; --fn: #88b0c4; --com: #6f6a61;
+  --font: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+body[data-v="e"][data-t="light"] {
+  --bg: #fbf8f3; --panel: #f3efe7; --panel-2: #ebe5da; --line: #ddd5c7; --line-soft: #e8e1d5;
+  --text: #2b2822; --muted: #6f685c; --faint: #a39b8c; --accent: #8a6a32; --accent-text: #fff; --hover: #0000000a; --sel: #8a6a3222;
+  --prod: #c0392b; --prod-soft: #c0392b12; --kw: #8a3f74; --str: #4f7a35; --num: #a0582b; --fn: #2f6f8f; --com: #a39b8c;
+}
+body[data-v="e"] th, body[data-v="e"] td { border-right: 0; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: #000; color: var(--text); font: var(--fs)/1.4 var(--font); -webkit-font-smoothing: antialiased; }
+.ms { font-family: "Material Symbols Outlined"; font-size: 16px; line-height: 1; font-variation-settings: "wght" 300, "opsz" 20; vertical-align: middle; user-select: none; }
+body[data-v="b"] .ms { font-variation-settings: "wght" 350, "opsz" 20; }
+code, .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
+
+/* picker above the screen (not part of the design) */
+.picker { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 100; display: flex; gap: 4px; background: #222; padding: 4px; border-radius: 8px; font: 12px -apple-system, sans-serif; }
+.picker button { white-space: nowrap; border: 0; background: none; color: #bbb; padding: 6px 10px; border-radius: 5px; cursor: pointer; }
+.picker button.on { background: #444; color: #fff; }
+.picker .sep { width: 1px; background: #444; margin: 4px 2px; }
+
+/* ---------- window ---------- */
+.win { position: fixed; inset: 52px 16px 16px; display: grid; grid-template-rows: auto auto 1fr auto; background: var(--bg);
+  border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 2px color-mix(in srgb, var(--prod) 80%, transparent), 0 20px 60px #0009; }
+.top { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px 0 78px; background: var(--panel); border-bottom: 1px solid var(--line); position: relative; }
+.lights { position: absolute; left: 12px; top: 13px; display: flex; gap: 8px; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i+i { background: #febc2e; } .lights i+i+i { background: #28c840; }
+.crumb { display: flex; align-items: center; gap: 6px; height: var(--h); padding: 0 8px; border-radius: var(--r); color: var(--text); }
+.crumb:hover { background: var(--hover); } .crumb .m { color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+.search { flex: 1; max-width: 420px; margin: 0 auto; display: flex; align-items: center; gap: 6px; height: var(--h); padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r); color: var(--faint); }
+.search kbd { margin-left: auto; font: 11px var(--font); color: var(--faint); }
+.badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border-radius: var(--r); }
+.badge.prod { color: #fff; background: var(--prod); }
+body[data-v="b"] .badge.prod { color: var(--prod); background: var(--prod-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--prod) 40%, transparent); }
+.iconbtn { width: var(--h); height: var(--h); display: grid; place-items: center; border: 0; background: none; color: var(--muted); border-radius: var(--r); cursor: pointer; }
+.iconbtn:hover { background: var(--hover); color: var(--text); } .iconbtn:disabled { opacity: .35; }
+
+.strip { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; background: var(--prod-soft); border-bottom: 1px solid color-mix(in srgb, var(--prod) 35%, transparent); font-size: 12px; }
+.strip .ms { color: var(--prod); } .strip b { color: var(--prod); font-weight: 600; letter-spacing: .02em; }
+.strip .sp { flex: 1; }
+.link { border: 0; background: none; color: var(--prod); font: inherit; font-weight: 500; cursor: pointer; padding: 0 4px; height: 22px; border-radius: var(--r); }
+.link:hover { background: var(--prod-soft); }
+
+.body { display: grid; grid-template-columns: 40px 248px 1fr; min-height: 0; }
+.rail { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; }
+.rail .iconbtn { width: 30px; height: 30px; } .rail .iconbtn.on { background: var(--sel); color: var(--text); }
+.rail .ms { font-size: 18px; } .rail .sp { flex: 1; }
+
+.side { background: var(--panel); border-right: 1px solid var(--line); display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+.side-head { display: flex; align-items: center; height: 32px; padding: 0 6px 0 10px; font-weight: 600; font-size: 12px; text-transform: none; }
+body[data-v="a"] .side-head { text-transform: none; }
+.side-head .sp { flex: 1; }
+.filter { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; height: 22px; }
+.seg button { border: 0; background: none; color: var(--muted); font: 11.5px var(--font); padding: 0 8px; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+.seg button + button { border-left: 1px solid var(--line); } .seg button.on { background: var(--sel); color: var(--text); }
+.tree { overflow: auto; padding: 2px 0; }
+.node { display: flex; align-items: center; gap: 6px; height: var(--row); padding-right: 8px; cursor: default; white-space: nowrap; }
+.node:hover { background: var(--hover); } .node.sel { background: var(--sel); }
+.node .tw { width: 14px; color: var(--faint); font-size: 14px; } .node .meta { margin-left: auto; color: var(--faint); font-size: 11px; display: flex; gap: 4px; align-items: center; }
+.tag { font-size: 10px; font-weight: 600; letter-spacing: .03em; padding: 0 4px; height: 16px; line-height: 16px; border-radius: 2px; }
+body[data-v="b"] .tag { border-radius: 4px; }
+.tag.prod { color: var(--prod); background: var(--prod-soft); } .tag.dev { color: var(--dev); background: color-mix(in srgb, var(--dev) 12%, transparent); }
+.tag.staging { color: var(--staging); background: color-mix(in srgb, var(--staging) 12%, transparent); }
+
+.main { display: grid; grid-template-rows: auto auto auto 1fr 1px minmax(0, 1.15fr); min-width: 0; min-height: 0; }
+.tabs { display: flex; height: 32px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.tab { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; position: relative; color: var(--muted); border-right: 1px solid var(--line-soft); }
+.tab.on { color: var(--text); background: var(--bg); }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); }
+.tab::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--c); opacity: .9; }
+.tab .x { width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--r); color: var(--faint); } .tab .x:hover { background: var(--hover); }
+.tab .ms.x { font-size: 14px; }
+.toolbar { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.toolbar .sp { flex: 1; } .toolbar .div { width: 1px; height: 16px; background: var(--line); margin: 0 4px; }
+.btn { display: inline-flex; align-items: center; gap: 5px; height: var(--h); padding: 0 10px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: 500 12.5px var(--font); cursor: pointer; }
+.btn:hover { filter: brightness(1.1); }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+.btn.danger { background: var(--prod); border-color: transparent; color: #fff; }
+.btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+.btn .ms { font-size: 15px; }
+.muted { color: var(--muted); } .small { font-size: 11.5px; }
+.mode { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: var(--r); border: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+.mode .ms { font-size: 14px; color: var(--prod); }
+.notice { display: flex; gap: 8px; align-items: flex-start; padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.notice .ms { color: var(--warn); font-size: 15px; margin-top: 1px; } .notice b { color: var(--text); font-weight: 500; }
+
+.editor { display: grid; grid-template-columns: 44px 1fr; font: 12.5px/20px "JetBrains Mono", monospace; padding: 8px 0; min-height: 0; background: color-mix(in srgb, var(--prod) 2%, var(--bg)); }
+.gut { color: var(--faint); text-align: right; padding-right: 12px; } .code div { white-space: pre; } .code .cur { background: var(--hover); }
+.k { color: var(--kw); } .s { color: var(--str); } .n { color: var(--num); } .f { color: var(--fn); } .c { color: var(--com); font-style: italic; }
+.squig { text-decoration: underline wavy var(--err); text-underline-offset: 3px; }
+.split { background: var(--line); }
+
+.panel { display: grid; grid-template-rows: 32px auto 1fr; min-height: 0; }
+.ptabs { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.ptab { height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 5px; color: var(--muted); border: 0; background: none; font: 12.5px var(--font); position: relative; }
+.ptab.on { color: var(--text); } .ptab.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; background: var(--accent); }
+body[data-v="b"] .ptab.on::after { background: var(--text); }
+.ptabs .sp { flex: 1; }
+.info { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line-soft); }
+.info .ms { font-size: 15px; }
+.gridwrap { overflow: auto; min-height: 0; }
+table { border-collapse: separate; border-spacing: 0; font: 12px "JetBrains Mono", monospace; min-width: 100%; }
+th, td { height: 24px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); border-right: 1px solid var(--line-soft); white-space: nowrap; text-align: left; }
+body[data-v="b"] th, body[data-v="b"] td { height: 28px; border-right: 0; }
+th { position: sticky; top: 0; background: var(--panel); font: 600 12px var(--font); height: 28px; }
+th small { font: 400 10.5px "JetBrains Mono", monospace; color: var(--faint); margin-left: 6px; }
+td.rn, th.rn { width: 44px; text-align: right; color: var(--faint); background: var(--panel); }
+td.num { text-align: right; color: var(--num); } td.null { color: var(--faint); font-style: italic; }
+tr:hover td { background: var(--hover); } tr.sel td { background: var(--sel); }
+
+.status { display: flex; align-items: center; gap: 14px; height: 24px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--panel); font-size: 11.5px; color: var(--muted); }
+.status .sp { flex: 1; } .status span { display: flex; align-items: center; gap: 4px; } .status .ms { font-size: 14px; }
+
+/* ---------- dialog ---------- */
+.scrim { position: fixed; inset: 0; background: #0008; display: none; place-items: center; z-index: 50; }
+.scrim.show { display: grid; }
+.dlg { width: 520px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: 0 24px 64px #000a; overflow: hidden; }
+.dlg header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-weight: 600; font-size: 13.5px; border-bottom: 1px solid var(--line); }
+.dlg header .sp { flex: 1; }
+.dlg .content { padding: 14px 16px 4px; }
+.dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel-2); }
+body[data-v="b"] .dlg footer { background: none; }
+.dlg footer .left { margin-right: auto; }
+.row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+.fld { margin-bottom: 10px; }
+.fld label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+.fld input, .fld select { width: 100%; height: var(--h-in); padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--text); font: 12.5px var(--font); outline: 0; }
+.fld input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+body[data-v="b"] .fld input:focus { border-color: var(--muted); box-shadow: 0 0 0 3px var(--hover); }
+.fld .help { font-size: 11px; color: var(--faint); margin-top: 4px; display: flex; align-items: center; gap: 4px; }
+.envseg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; height: var(--h-in); }
+.envseg button { border: 0; background: var(--bg); color: var(--muted); font: 500 12px var(--font); display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.envseg button + button { border-left: 1px solid var(--line); }
+.envseg button.on { color: var(--text); background: color-mix(in srgb, var(--c) 14%, var(--bg)); box-shadow: inset 0 -2px var(--c); }
+.callout { display: flex; gap: 8px; padding: 8px 10px; margin: 10px 0; font-size: 12px; border-left: 2px solid var(--c, var(--muted)); background: color-mix(in srgb, var(--c, var(--muted)) 8%, transparent); border-radius: 0 var(--r) var(--r) 0; color: var(--text); }
+.callout .ms { color: var(--c); font-size: 15px; margin-top: 1px; }
+.callout ul { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
+</style>
+</head>
+<body data-v="a" data-t="dark">
+<div class="picker" id="picker">
+  <button data-v="a" class="on">A · JetBrains</button><button data-v="b">B · Linear</button><button data-v="c">C · macOS</button><button data-v="d">D · Minimal</button><button data-v="e">E · Warm</button><span class="sep"></span>
+  <button data-t="dark" class="on">Dark</button><button data-t="light">Light</button><span class="sep"></span>
+  <button id="dlgBtn">Dialog</button>
+</div>
+
+<div class="win">
+  <div class="top">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="crumb"><span class="dot" style="background:var(--prod)"></span><span class="m">test group /</span> test-pw <span class="m">· postgres</span><span class="ms">expand_more</span></div>
+    <div class="search"><span class="ms">search</span>Search tables, queries or commands<kbd>⌘K</kbd></div>
+    <span class="badge prod"><span class="ms" style="font-size:13px">lock</span>PROD · READ-ONLY</span>
+    <button class="iconbtn"><span class="ms">dark_mode</span></button>
+  </div>
+  <div class="strip">
+    <span class="ms">shield_lock</span><b>PRODUCTION</b><span>test group / test-pw · Read-only. Writes are blocked by the app and by PostgreSQL (READ ONLY transaction).</span>
+    <span class="sp"></span><button class="link"><span class="ms" style="font-size:14px">lock_open</span> Unlock writes…</button>
+  </div>
+  <div class="body">
+    <nav class="rail">
+      <button class="iconbtn on" title="Explorer"><span class="ms">account_tree</span></button>
+      <button class="iconbtn" title="Saved"><span class="ms">bookmark</span></button>
+      <button class="iconbtn" title="History"><span class="ms">history</span></button>
+      <button class="iconbtn" title="Insights"><span class="ms">monitoring</span></button>
+      <span class="sp"></span>
+      <button class="iconbtn" title="Settings" style="margin-bottom:6px"><span class="ms">settings</span></button>
+    </nav>
+    <aside class="side">
+      <div class="side-head">Database Explorer<span class="sp"></span>
+        <button class="iconbtn"><span class="ms">create_new_folder</span></button><button class="iconbtn"><span class="ms">add_link</span></button></div>
+      <div class="filter">
+        <div class="seg"><button class="on"><span class="ms" style="font-size:13px">folder</span>Groups</button><button><span class="ms" style="font-size:13px">layers</span>Env</button></div>
+        <div class="seg"><button class="on">All</button><button><span class="dot" style="background:var(--prod)"></span>prod</button><button><span class="dot" style="background:var(--staging)"></span>stg</button><button><span class="dot" style="background:var(--dev)"></span>dev</button></div>
+      </div>
+      <div class="tree">
+        <div class="node" style="padding-left:4px"><span class="ms tw">expand_more</span><span class="ms" style="color:var(--muted)">folder</span>SOCRadar Platform<span class="meta"><span class="dot" style="background:var(--prod)"></span><span class="dot" style="background:var(--staging)"></span><span class="dot" style="background:var(--dev)"></span>4</span></div>
+        <div class="node" style="padding-left:18px"><span class="ms tw">chevron_right</span><span class="ms" style="color:var(--muted)">folder</span>EU Region<span class="meta">1</span></div>
+        <div class="node" style="padding-left:32px"><span class="tw"></span><span class="dot" style="background:var(--dev)"></span>dev<span class="meta"><span class="tag dev">DEV</span></span></div>
+        <div class="node" style="padding-left:32px"><span class="tw"></span><span class="dot" style="background:var(--staging)"></span>staging<span class="meta"><span class="tag staging">STG</span></span></div>
+        <div class="node" style="padding-left:32px"><span class="tw"></span><span class="dot" style="background:var(--prod)"></span>prod<span class="ms" style="font-size:13px;color:var(--prod)">lock</span><span class="meta"><span class="tag prod">PROD</span></span></div>
+        <div class="node" style="padding-left:4px"><span class="ms tw">expand_more</span><span class="ms" style="color:var(--muted)">folder</span>test group<span class="meta">1</span></div>
+        <div class="node sel" style="padding-left:18px"><span class="tw"></span><span class="dot" style="background:var(--prod)"></span>test-pw<span class="ms" style="font-size:13px;color:var(--prod)">lock</span><span class="meta"><span class="tag prod">PROD</span></span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="tabs">
+        <div class="tab on" style="--c:var(--prod)"><span class="ms" style="font-size:15px">terminal</span>console <span class="tag prod">PROD · test-pw</span><span class="ms x">close</span></div>
+        <div class="tab" style="--c:var(--dev)"><span class="ms" style="font-size:15px">terminal</span>console <span class="small muted">dev</span><span class="ms x">close</span></div>
+        <button class="iconbtn" style="margin:4px"><span class="ms">add</span></button>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary"><span class="ms">play_arrow</span>Run<span class="small" style="opacity:.6;margin-left:2px">⌘↵</span></button>
+        <button class="iconbtn" disabled title="Cancel"><span class="ms">stop</span></button>
+        <span class="div"></span>
+        <button class="iconbtn" title="Edit connection"><span class="ms">tune</span></button>
+        <span class="sp"></span>
+        <span class="small muted">PostgreSQL 16.15</span>
+        <span class="mode"><span class="ms">lock</span>Read-only</span>
+      </div>
+      <div class="notice"><span class="ms">warning</span><div><b>Superuser role.</b> Read-only protections cannot stop everything a superuser's functions can do · pg_signal_backend · pg_write_all_data · dblink installed. <a class="link" style="height:auto;padding:0">Details</a></div></div>
+      <div class="editor">
+        <div class="gut">1<br>2<br>3<br>4<br>5</div>
+        <div class="code">
+          <div><span class="k">SELECT</span> <span class="f">count</span>(*) <span class="k">FROM</span> users;</div>
+          <div class="cur"><span class="k">SELECT</span> * <span class="k">FROM</span> users;</div>
+          <div><span class="squig"><span class="k">DELETE FROM</span> users</span>;</div>
+          <div><span class="k">SET</span> default_transaction_read_only = <span class="k">off</span>;</div>
+          <div><span class="k">SELECT</span> <span class="n">1</span>/<span class="n">0</span>; <span class="c">-- error position is underlined</span></div>
+        </div>
+      </div>
+      <div class="split"></div>
+      <div class="panel">
+        <div class="ptabs"><button class="ptab on"><span class="ms">table_rows</span>Results</button><button class="ptab"><span class="ms">terminal</span>Messages</button><span class="sp"></span><span class="small muted">1000+ rows · 8 ms</span>
+          <button class="iconbtn"><span class="ms">download</span></button></div>
+        <div class="info"><span class="ms">info</span>Showing the first 1000 rows. More exist but were not fetched.</div>
+        <div class="gridwrap"><table>
+          <thead><tr><th class="rn">#</th><th>id<small>int4</small></th><th>email<small>text</small></th><th>created_at<small>timestamptz</small></th><th>deleted_at<small>timestamptz</small></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>
+    </main>
+  </div>
+  <div class="status">
+    <span class="badge prod" style="height:16px;font-size:10px">PROD</span>
+    <span><span class="ms">lock</span>Read-only (BEGIN READ ONLY)</span><span><span class="ms">folder</span>test group</span>
+    <span><span class="ms">dns</span>localhost:55432</span><span><span class="ms">person</span>postgres</span>
+    <span class="sp"></span><span><span class="ms">key</span>OS keychain</span><span>Native backend</span>
+  </div>
+</div>
+
+<div class="scrim" id="scrim">
+  <div class="dlg">
+    <header><span class="ms">add_link</span>New connection <span class="small muted" style="font-weight:400">PostgreSQL</span><span class="sp"></span><button class="iconbtn" data-close><span class="ms">close</span></button></header>
+    <div class="content">
+      <div class="row2"><div class="fld"><label>Name</label><input value="billing"></div><div class="fld"><label>Group</label><select><option>SOCRadar Platform</option></select></div></div>
+      <div class="row2"><div class="fld"><label>Host</label><input value="billing-prod.internal"></div><div class="fld"><label>Port</label><input value="5432"></div></div>
+      <div class="row2"><div class="fld"><label>Database</label><input value="billing"></div><div class="fld"><label>User</label><input value="kamil_ro"></div></div>
+      <div class="fld"><label>Password</label><input type="password" value="secretpw"><div class="help"><span class="ms" style="font-size:13px">key</span>Stored in the OS keychain, never written to disk.</div></div>
+      <div class="fld"><label>Environment <span style="color:var(--prod)">*</span></label>
+        <div class="envseg">
+          <button style="--c:var(--local)"><span class="dot" style="background:var(--local)"></span>Local</button>
+          <button style="--c:var(--dev)"><span class="dot" style="background:var(--dev)"></span>Dev</button>
+          <button style="--c:var(--staging)"><span class="dot" style="background:var(--staging)"></span>Staging</button>
+          <button class="on" style="--c:var(--prod)"><span class="dot" style="background:var(--prod)"></span>Prod</button>
+        </div></div>
+      <div class="callout" style="--c:var(--prod)"><span class="ms">shield_lock</span><div>Production connections always open read-only. Writing needs a temporary unlock.</div></div>
+      <div class="callout" style="--c:var(--warn)"><span class="ms">check_circle</span><div>Connected · PostgreSQL 16.15 · TLS · read-only
+        <ul><li>Role is a superuser</li><li>dblink is installed</li></ul></div></div>
+    </div>
+    <footer><button class="btn left"><span class="ms">network_check</span>Test connection</button><button class="btn ghost" data-close>Cancel</button><button class="btn primary">Save</button></footer>
+  </div>
+</div>
+
+<script>
+const rows = document.getElementById("rows");
+rows.innerHTML = Array.from({ length: 40 }, (_, i) => `<tr class="${i === 2 ? "sel" : ""}"><td class="rn">${i + 1}</td><td class="num">${i + 1}</td><td>user${i + 1}@example.com</td><td>2026-10-23 22:20:56.214+00</td><td class="null">NULL</td></tr>`).join("");
+const body = document.body, picker = document.getElementById("picker"), scrim = document.getElementById("scrim");
+picker.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "dlgBtn") { scrim.classList.toggle("show"); return; }
+  const key = b.dataset.v ? "v" : "t";
+  body.dataset[key] = b.dataset[key];
+  picker.querySelectorAll(`[data-${key}]`).forEach((x) => x.classList.toggle("on", x === b));
+});
+scrim.addEventListener("mousedown", (e) => { if (e.target === scrim || e.target.closest("[data-close]")) scrim.classList.remove("show"); });
+</script>
+</body>
+</html>
