@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, RelationDetails, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -278,6 +278,26 @@ export function createMockApi(initial: Workspace = sample): Api {
         record(connectionId, sql, null, e as ApiError);
         throw e;
       }
+    },
+    async describeRelation(connectionId, relation) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      const r = sampleSchema.relations.find((x) => x.oid === relation) ?? fail({ code: "invalid", message: "the object no longer exists" });
+      const columns = (sampleColumns[relation] ?? []).map((c) => ({ ...c, identity: null, generated: null, collation: null }));
+      const q = `${r.schema}.${r.name}`;
+      const details: RelationDetails = {
+        oid: r.oid, schema: r.schema, name: r.name, kind: r.kind, comment: r.comment, columns,
+        constraints: [
+          ...columns.filter((c) => c.primaryKey).map((c) => ({ name: `${r.name}_pkey`, kind: "primary-key" as const, definition: `PRIMARY KEY (${c.name})` })),
+          ...columns.filter((c) => c.foreignKey).map((c) => ({ name: `${r.name}_${c.name}_fkey`, kind: "foreign-key" as const, definition: `FOREIGN KEY (${c.name}) REFERENCES public.users(id)` })),
+        ],
+        indexes: columns.filter((c) => c.primaryKey).map((c) => ({ name: `${r.name}_pkey`, definition: `CREATE UNIQUE INDEX ${r.name}_pkey ON ${q} USING btree (${c.name})`, method: "btree", unique: true, primary: true, constraint: true })),
+        referencedBy: relation === 1 ? [{ name: "orders_user_id_fkey", from: "public.orders", definition: "FOREIGN KEY (user_id) REFERENCES public.users(id)" }] : [],
+        triggers: [],
+        ddl: r.kind === "view" || r.kind === "materialized-view"
+          ? `CREATE VIEW ${q} AS\n SELECT 1;\n`
+          : `CREATE TABLE ${q} (\n${columns.map((c) => `    ${c.name} ${c.type}${c.default ? ` DEFAULT ${c.default}` : ""}${c.notNull ? " NOT NULL" : ""}`).join(",\n")}\n);\n`,
+      };
+      return structuredClone(details);
     },
     async listHistory(query = {}) {
       const q = query.search?.trim().toLowerCase();

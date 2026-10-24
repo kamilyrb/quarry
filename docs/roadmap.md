@@ -28,11 +28,15 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   aynı sorgu katlanır, 10.000 kayıt sınırı. History paneli: arama, "bu bağlantı" filtresi, yeni konsolda açma,
   temizleme; Audit görünümü `audit.log`'u salt okunur listeler. Native uygulamada gerçek PostgreSQL ile denendi
   (prod kaydı maskeli, `history.db` 0600).
-- Testler: **92 Rust** (34'ü gerçek PostgreSQL ister, yoksa atlanır) + **44 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0018). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Şema arama + sanallaştırma, yapı sekmesi** (ADR-0019): gezgin düz satır listesi + TanStack Virtual (500 sınırı
+  kalktı), arama yüklü şemalardaki nesneleri de bulur; tablo/view/sequence için structure sekmesi (kolonlar,
+  index, constraint, gelen FK, trigger) ve üretilmiş DDL (kopyala / konsola koy, çalıştırmaz). DDL round-trip testi
+  gerçek PostgreSQL'de.
+- Testler: **95 Rust** (35'i gerçek PostgreSQL ister, yoksa atlanır) + **52 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0019). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+1. Yapı sekmesi ve yeni ağaç native uygulamada denenmedi (sadece tarayıcıda mock + Rust entegrasyon testi).
 2. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
 3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
@@ -73,7 +77,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Özellik | Zorluk | Not |
 |---|---|---|
 | Grid'de düzenleme, bekleyen değişiklikler, SQL önizleme | 🟡 | PK yoksa düzenleme kapalı |
-| Tablo yapısı ve DDL | 🟡 | `pg_get_*def` fonksiyonları; tam DDL üretimi detaylı iş |
+| Tablo yapısı ve DDL ✅ | 🟡 | ADR-0019; üretilen DDL'de yetki, sahiplik, policy, partition yok |
 | Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular | 🟢 | Lokal SQLite (ADR-0018) |
 | Komut paleti (⌘K) | 🟢 | |
 | Export: CSV, JSON, SQL INSERT, Markdown, XLSX | 🟢 | |

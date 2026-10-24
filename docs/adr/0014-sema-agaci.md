@@ -26,7 +26,7 @@ ve hangi nesneler gösterilmeli?
    ilişkinin OID'siyle).
 3. **Gösterilmeyenler:** `pg_catalog`, `information_schema`, `pg_toast*`, `pg_temp_*`; partition'lar (ebeveyn
    tablo listelenir); bir eklentiye ait nesneler (`pg_depend.deptype = 'e'`, ör. `dblink` fonksiyonları). Kategori başına
-   en fazla 500 öğe çizilir, fazlası "N more" olarak belirtilir (ağaç sanallaştırılana kadar).
+   en fazla 500 öğe çizilir, fazlası "N more" olarak belirtilir (ağaç sanallaştırılana kadar; ADR-0019 ile kalktı).
 4. **Satır sayısı tahmindir** (`reltuples`) ve öyle gösterilir (`~2.5k`, tooltip "Estimated rows"). Hiç analyze
    edilmemiş tabloda gösterilmez. Kesin sayım için `count(*)` çalıştırılmaz (prod'u yormamak için).
 5. **Etkileşim:** Bağlantı adına tıklamak konsolu açar (eskisi gibi); soldaki ok şema ağacını açar. Tabloya tek tık

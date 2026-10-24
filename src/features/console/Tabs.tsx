@@ -16,7 +16,7 @@ export function Tabs() {
           <div key={tab.id} role="tab" aria-selected={tab.id === activeTabId} tabIndex={0}
             className={`tab ${tab.id === activeTabId ? "on" : ""}`} style={{ "--c": envColor(c.env) } as React.CSSProperties}
             onClick={() => activateTab(tab.id)} onKeyDown={(e) => { if (e.key === "Enter") activateTab(tab.id); }}>
-            <Icon name="terminal" />{tab.title}
+            <Icon name={tab.kind === "structure" ? "view_column" : "terminal"} />{tab.title}
             <span className="tag">{c.env === "prod" ? `${t(`env.${c.env}` as MessageKey)} · ${c.name}` : c.name}</span>
             <button className="x" aria-label={t("tabs.close")} title={t("tabs.close")}
               onClick={(e) => { e.stopPropagation(); forgetEditorState(tab.id); closeTab(tab.id); }}>

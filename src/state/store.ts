@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type RelationDetails, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -14,6 +14,9 @@ export type DialogState =
 
 export interface ConsoleTab {
   id: string;
+  /** A SQL console, or the structure view of one relation (ADR-0019). */
+  kind?: "console" | "structure";
+  relation?: { oid: number; schema: string; name: string };
   connectionId: string;
   title: string;
   sql: string;
@@ -72,6 +75,8 @@ interface AppState {
   schemas: Record<string, Loadable<SchemaTree>>;
   /** Keyed by `${connectionId}:${relationOid}`. */
   columns: Record<string, Loadable<ColumnInfo[]>>;
+  /** Keyed by `${connectionId}:${relationOid}`. */
+  details: Record<string, Loadable<RelationDetails>>;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -85,6 +90,9 @@ interface AppState {
   revealGroup(groupId: string): void;
   /** Focuses the connection's console tab, opening one if it has none. With `sql`, always a new tab holding it. */
   openConsole(connectionId: string, opts?: { forceNew?: boolean; sql?: string }): void;
+  /** Focuses the relation's structure tab, opening one if needed. */
+  openStructure(connectionId: string, relation: { oid: number; schema: string; name: string }): void;
+  loadDetails(connectionId: string, relation: number, force?: boolean): Promise<void>;
   activateTab(id: string): void;
   closeTab(id: string): void;
   setTabSql(id: string, sql: string): void;
@@ -126,6 +134,7 @@ export const useApp = create<AppState>((set, get) => ({
   runs: {},
   schemas: {},
   columns: {},
+  details: {},
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -148,6 +157,7 @@ export const useApp = create<AppState>((set, get) => ({
       schemas: drop(s.schemas),
       unlocks: drop(s.unlocks),
       columns: Object.fromEntries(Object.entries(s.columns).filter(([k]) => !k.startsWith(`${connectionId}:`))),
+      details: Object.fromEntries(Object.entries(s.details).filter(([k]) => !k.startsWith(`${connectionId}:`))),
     });
   },
   openDialog: (dialog) => set({ dialog }),
@@ -164,14 +174,38 @@ export const useApp = create<AppState>((set, get) => ({
   },
   selectConnection: (id) => get().openConsole(id),
   openConsole: (connectionId, opts) => {
-    const existing = opts?.forceNew || opts?.sql !== undefined ? undefined : get().tabs.find((t) => t.connectionId === connectionId);
+    const existing = opts?.forceNew || opts?.sql !== undefined ? undefined
+      : get().tabs.find((t) => t.connectionId === connectionId && t.kind !== "structure");
     if (existing) {
       set({ activeTabId: existing.id, activeConnectionId: connectionId });
       return;
     }
-    const n = get().tabs.filter((t) => t.connectionId === connectionId).length;
+    const n = get().tabs.filter((t) => t.connectionId === connectionId && t.kind !== "structure").length;
     const tab: ConsoleTab = { id: crypto.randomUUID(), connectionId, title: n ? `console ${n + 1}` : "console", sql: opts?.sql ?? "", rowLimit: 1000 };
     set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  openStructure: (connectionId, relation) => {
+    const existing = get().tabs.find((t) => t.kind === "structure" && t.connectionId === connectionId && t.relation?.oid === relation.oid);
+    if (existing) {
+      set({ activeTabId: existing.id, activeConnectionId: connectionId });
+      return;
+    }
+    const tab: ConsoleTab = { id: crypto.randomUUID(), kind: "structure", relation, connectionId, title: relation.name, sql: "", rowLimit: 1000 };
+    set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  loadDetails: async (connectionId, relation, force) => {
+    const key = `${connectionId}:${relation}`;
+    const prev = get().details[key];
+    if (prev && (prev.status === "loading" || (prev.status === "ready" && !force))) return;
+    set({ details: { ...get().details, [key]: { status: "loading" } } });
+    let next: Loadable<RelationDetails>;
+    try {
+      next = { status: "ready", data: await get().withSession(connectionId, () => api.describeRelation(connectionId, relation)) };
+    } catch (e) {
+      next = { status: "error", error: e as ApiError };
+    }
+    if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
+    set({ details: { ...get().details, [key]: next } });
   },
   activateTab: (id) => {
     const tab = get().tabs.find((t) => t.id === id);
@@ -227,11 +261,9 @@ export const useApp = create<AppState>((set, get) => ({
     }
     // The connection may have been deleted meanwhile.
     if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
-    // Columns can be stale after a refresh too.
-    const columns = force
-      ? Object.fromEntries(Object.entries(get().columns).filter(([k]) => !k.startsWith(`${connectionId}:`)))
-      : get().columns;
-    set({ schemas: { ...get().schemas, [connectionId]: next }, columns });
+    // Columns and structure can be stale after a refresh too.
+    const fresh = <T,>(m: Record<string, T>) => force ? Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${connectionId}:`))) : m;
+    set({ schemas: { ...get().schemas, [connectionId]: next }, columns: fresh(get().columns), details: fresh(get().details) });
   },
   loadColumns: async (connectionId, relation) => {
     const key = `${connectionId}:${relation}`;

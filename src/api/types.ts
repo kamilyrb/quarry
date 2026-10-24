@@ -124,6 +124,46 @@ export interface ColumnInfo {
   comment: string | null;
 }
 
+// Mirrors src-tauri/src/db/structure.rs (ADR-0019).
+export interface ColumnDetail extends ColumnInfo {
+  identity: "always" | "by-default" | null;
+  generated: "stored" | "virtual" | null;
+  /** Only when it differs from the type's default. */
+  collation: string | null;
+}
+
+export interface ConstraintInfo {
+  name: string;
+  kind: "primary-key" | "unique" | "foreign-key" | "check" | "exclusion";
+  definition: string;
+}
+
+export interface IndexInfo {
+  name: string;
+  definition: string;
+  method: string;
+  unique: boolean;
+  primary: boolean;
+  /** Backs a primary key, unique or exclusion constraint. */
+  constraint: boolean;
+}
+
+export interface RelationDetails {
+  oid: number;
+  schema: string;
+  name: string;
+  kind: RelationKind;
+  comment: string | null;
+  columns: ColumnDetail[];
+  constraints: ConstraintInfo[];
+  indexes: IndexInfo[];
+  /** Foreign keys in other tables pointing here; `from` is the qualified table name. */
+  referencedBy: { name: string; from: string; definition: string }[];
+  triggers: { name: string; definition: string; enabled: boolean }[];
+  /** Generated, not dumped: no ownership, grants, storage parameters, policies or partitions. */
+  ddl: string;
+}
+
 // Mirrors src-tauri/src/history.rs (ADR-0018).
 export type HistoryOutcome = "ok" | "error" | "blocked" | "cancelled";
 
@@ -247,6 +287,8 @@ export interface Api {
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;
   listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;
+  /** Structure and generated DDL of one relation (read-only catalog queries). */
+  describeRelation(connectionId: string, relation: number): Promise<RelationDetails>;
   /** Newest first; every `executeQuery` call is recorded by the backend (ADR-0018). */
   listHistory(query?: HistoryQuery): Promise<HistoryEntry[]>;
   clearHistory(): Promise<void>;

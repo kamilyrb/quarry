@@ -38,7 +38,7 @@ pub enum RelationKind {
 }
 
 impl RelationKind {
-    fn from_relkind(c: i8) -> Option<Self> {
+    pub(super) fn from_relkind(c: i8) -> Option<Self> {
         Some(match c as u8 {
             b'r' => Self::Table,
             b'p' => Self::PartitionedTable,

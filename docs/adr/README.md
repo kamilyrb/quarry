@@ -22,3 +22,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0016 | [Prod'da write unlock ve audit log](0016-write-unlock.md)                                  | Kabul edildi  | 2026-10-24 |
 | 0017 | [Bağlantı ve grup silme](0017-baglanti-ve-grup-silme.md)                                   | Kabul edildi  | 2026-10-24 |
 | 0018 | [Yerel sorgu geçmişi ve audit görüntüleyici](0018-sorgu-gecmisi-ve-audit-goruntuleyici.md)      | Kabul edildi  | 2026-10-24 |
+| 0019 | [Şema ağacında arama ve sanallaştırma; tablo yapısı ve DDL](0019-sema-aramasi-ve-tablo-yapisi.md) | Kabul edildi  | 2026-10-24 |

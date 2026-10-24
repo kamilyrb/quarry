@@ -43,6 +43,7 @@ pub fn run() {
             commands::lock_writes,
             commands::list_schema,
             commands::list_columns,
+            commands::describe_relation,
             commands::classify_sql,
             commands::list_history,
             commands::clear_history,

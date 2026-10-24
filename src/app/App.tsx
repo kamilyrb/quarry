@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Icon } from "../components/Icon";
 import { Explorer } from "../features/explorer/Explorer";
 import { HistoryPanel } from "../features/history/HistoryPanel";
+import { StructureView } from "../features/structure/StructureView";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
@@ -62,7 +63,9 @@ function Main() {
     <main className="main">
       <Tabs />
       <div style={{ display: "grid", minHeight: 0, minWidth: 0 }}>
-        <Console key={tab.id} tab={tab} connection={connection} />
+        {tab.kind === "structure" && tab.relation
+          ? <StructureView key={tab.id} connection={connection} relation={tab.relation} />
+          : <Console key={tab.id} tab={tab} connection={connection} />}
       </div>
     </main>
   );

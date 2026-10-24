@@ -1,20 +1,42 @@
-import { useState } from "react";
-import { ENVIRONMENTS, type Connection, type Group } from "../../api";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ENVIRONMENTS } from "../../api";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
-import { connectionsInGroup, envColor, groupPath } from "../../safety/environment";
+import { envColor, groupPath } from "../../safety/environment";
 import { useApp } from "../../state/store";
-import { SchemaBranch } from "./SchemaTree";
+import { buildRows, type Row } from "./rows";
+import { CategoryRow, ColumnRow, FunctionRow, pad, RelationRow, SchemaRow, StatusRow } from "./SchemaTree";
 
-const pad = (depth: number) => ({ paddingLeft: 8 + depth * 14 });
+/** Row heights in px; groups and environment headers carry a 4–6px top margin. */
+const HEIGHT: Partial<Record<Row["kind"], number>> = { group: 36, envhead: 36 };
+const ROW = 28;
 
 export function Explorer() {
-  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog, activeConnectionId, loadSchema } = useApp();
+  const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog, activeConnectionId, loadSchema, loadColumns, expanded, schemas, columns } = useApp();
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-  const visible = (c: Connection) =>
-    (envFilter === "all" || c.env === envFilter) && (!q || c.name.toLowerCase().includes(q) || c.host.toLowerCase().includes(q));
-  const anyVisible = workspace.connections.some(visible);
+  const rows = useMemo(
+    () => buildRows({ workspace, treeMode, envFilter, expanded, query, schemas, columns }),
+    [workspace, treeMode, envFilter, expanded, query, schemas, columns],
+  );
+  // Open branches load what they show; both loaders skip work already done or in flight.
+  useEffect(() => {
+    for (const r of rows) {
+      if (r.kind !== "status" || r.status !== "loading") continue;
+      if (r.relation === undefined) void loadSchema(r.connectionId);
+      else void loadColumns(r.connectionId, r.relation);
+    }
+  }, [rows, loadSchema, loadColumns]);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scroller.current,
+    estimateSize: (i) => HEIGHT[rows[i].kind] ?? ROW,
+    getItemKey: (i) => rows[i].key,
+    overscan: 12,
+  });
+  const searchesObjects = query.trim() !== "" && Object.values(schemas).some((s) => s.status === "ready");
 
   return (
     <aside className="drawer">
@@ -26,8 +48,10 @@ export function Explorer() {
         <button className="icon-btn" title={t("schema.refresh")} aria-label={t("schema.refresh")} disabled={!activeConnectionId}
           onClick={() => activeConnectionId && void loadSchema(activeConnectionId, true)}><Icon name="refresh" /></button>
       </div>
-      <div className="field"><Icon name="search" small />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("explorer.search")} />
+      <div className="field" title={t("explorer.searchNote")}><Icon name="search" small />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("explorer.search")} aria-label={t("explorer.search")} />
+        {query && <button className="icon-btn" style={{ width: 24, height: 24 }} aria-label={t("common.clear")} title={t("common.clear")}
+          onClick={() => setQuery("")}><Icon name="close" small /></button>}
       </div>
       <div className="filters">
         <div className="seg">
@@ -43,91 +67,81 @@ export function Explorer() {
           </button>
         ))}
       </div>
-      <div className="drawer-body">
-        {!anyVisible && <div className="empty" style={{ height: "auto" }}>{t("explorer.empty")}</div>}
-        {treeMode === "groups"
-          ? workspace.groups.filter((g) => !g.parent).map((g) => <GroupNode key={g.id} group={g} depth={0} visible={visible} forceOpen={!!q} />)
-          : <EnvTree visible={visible} />}
+      <div className="drawer-body" ref={scroller} role="tree">
+        {rows.length === 0 && <div className="empty" style={{ height: "auto" }}>{t("explorer.empty")}</div>}
+        {query.trim() && !searchesObjects && rows.length > 0 && <div className="muted" style={{ padding: "0 16px 6px", fontSize: 11 }}>{t("explorer.searchNote")}</div>}
+        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+          {virtualizer.getVirtualItems().map((v) => (
+            <div key={v.key} className={rows[v.index].env ? "env-gutter" : undefined}
+              style={{ position: "absolute", top: 0, left: 0, right: 0, height: v.size, transform: `translateY(${v.start}px)`,
+                "--row-env": rows[v.index].env ? envColor(rows[v.index].env!) : undefined } as React.CSSProperties}>
+              <TreeRow row={rows[v.index]} />
+            </div>
+          ))}
+        </div>
       </div>
     </aside>
   );
 }
 
-function GroupNode({ group, depth, visible, forceOpen }: { group: Group; depth: number; visible: (c: Connection) => boolean; forceOpen: boolean }) {
-  const { workspace, expanded, toggleExpanded, openDialog, envFilter } = useApp();
-  const all = connectionsInGroup(workspace.groups, workspace.connections, group.id);
-  // Empty groups stay visible (so a new group can be filled) unless a filter or search is active.
-  const filtering = forceOpen || envFilter !== "all";
-  if (!all.some(visible) && (all.length > 0 || filtering)) return null;
-  const key = `g:${group.id}`;
-  const open = forceOpen || expanded[key];
-  const envs = ENVIRONMENTS.filter((e) => all.some((c) => c.env === e));
+function TreeRow({ row }: { row: Row }) {
+  switch (row.kind) {
+    case "group": return <GroupRow row={row} />;
+    case "envhead": return <EnvRow row={row} />;
+    case "connection": return <ConnectionRow row={row} />;
+    case "status": return <StatusRow row={row} />;
+    case "schema": return <SchemaRow row={row} />;
+    case "category": return <CategoryRow row={row} />;
+    case "relation": return <RelationRow row={row} />;
+    case "column": return <ColumnRow column={row.column} depth={row.depth} />;
+    case "function": return <FunctionRow fn={row.fn} depth={row.depth} />;
+  }
+}
+
+function GroupRow({ row }: { row: Extract<Row, { kind: "group" }> }) {
+  const { toggleExpanded, openDialog } = useApp();
+  const { group } = row;
   return (
-    <>
-      <div className="node group" style={pad(depth)} onClick={() => toggleExpanded(key)}>
-        <span className="tw ms">{open ? "expand_more" : "chevron_right"}</span>
-        <Icon name={open ? "folder_open" : group.icon} fill className="gico" />
-        <span className="lbl">{group.name}</span>
-        <span className="meta hide-hover">{envs.map((e) => <span key={e} className="env-dot" style={{ background: envColor(e) }} />)}<span style={{ marginLeft: 4 }}>{all.length}</span></span>
-        <span className="acts" onClick={(e) => e.stopPropagation()}>
-          <button className="icon-btn" title={t("explorer.group.addConnection")} aria-label={t("explorer.group.addConnection")}
-            onClick={() => openDialog({ kind: "connection", id: null, group: group.id })}><Icon name="add_link" /></button>
-          <button className="icon-btn" title={t("explorer.group.settings")} aria-label={t("explorer.group.settings")}
-            onClick={() => openDialog({ kind: "group", id: group.id, parent: group.parent })}><Icon name="tune" /></button>
-        </span>
-      </div>
-      {open && (
-        <>
-          {workspace.groups.filter((s) => s.parent === group.id).map((s) => <GroupNode key={s.id} group={s} depth={depth + 1} visible={visible} forceOpen={forceOpen} />)}
-          {workspace.connections.filter((c) => c.group === group.id && visible(c)).map((c) => <ConnectionNode key={c.id} conn={c} depth={depth + 1} />)}
-        </>
-      )}
-    </>
+    <div className="node group" style={pad(row.depth)} onClick={() => toggleExpanded(row.key)} role="treeitem" aria-expanded={row.open}>
+      <span className="tw ms">{row.open ? "expand_more" : "chevron_right"}</span>
+      <Icon name={row.open ? "folder_open" : group.icon} fill className="gico" />
+      <span className="lbl">{group.name}</span>
+      <span className="meta hide-hover">{row.envs.map((e) => <span key={e} className="env-dot" style={{ background: envColor(e) }} />)}<span style={{ marginLeft: 4 }}>{row.count}</span></span>
+      <span className="acts" onClick={(e) => e.stopPropagation()}>
+        <button className="icon-btn" title={t("explorer.group.addConnection")} aria-label={t("explorer.group.addConnection")}
+          onClick={() => openDialog({ kind: "connection", id: null, group: group.id })}><Icon name="add_link" /></button>
+        <button className="icon-btn" title={t("explorer.group.settings")} aria-label={t("explorer.group.settings")}
+          onClick={() => openDialog({ kind: "group", id: group.id, parent: group.parent })}><Icon name="tune" /></button>
+      </span>
+    </div>
   );
 }
 
-function EnvTree({ visible }: { visible: (c: Connection) => boolean }) {
-  const { workspace, expanded, toggleExpanded } = useApp();
+function EnvRow({ row }: { row: Extract<Row, { kind: "envhead" }> }) {
+  const toggleExpanded = useApp((s) => s.toggleExpanded);
   return (
-    <>
-      {ENVIRONMENTS.map((e) => {
-        const list = workspace.connections.filter((c) => c.env === e && visible(c));
-        if (!list.length) return null;
-        // Environment sections start open, so the stored flag tracks "collapsed".
-        const key = `e-collapsed:${e}`, open = !expanded[key];
-        return (
-          <div key={e}>
-            <div className="node envhead" style={pad(0)} onClick={() => toggleExpanded(key)}>
-              <span className="tw ms">{open ? "expand_more" : "chevron_right"}</span>
-              <span className="env-dot" style={{ background: envColor(e) }} />
-              <span className="lbl" style={{ color: envColor(e) }}>{t(`env.${e}` as MessageKey)}</span>
-              <span className="meta">{list.length}</span>
-            </div>
-            {open && list.map((c) => <ConnectionNode key={c.id} conn={c} depth={1} showPath />)}
-          </div>
-        );
-      })}
-    </>
+    <div className="node envhead" style={pad(row.depth)} onClick={() => toggleExpanded(row.key)} role="treeitem" aria-expanded={row.open}>
+      <span className="tw ms">{row.open ? "expand_more" : "chevron_right"}</span>
+      <span className="env-dot" style={{ background: envColor(row.env) }} />
+      <span className="lbl" style={{ color: envColor(row.env) }}>{t(`env.${row.env}` as MessageKey)}</span>
+      <span className="meta">{row.count}</span>
+    </div>
   );
 }
 
-function ConnectionNode({ conn, depth, showPath }: { conn: Connection; depth: number; showPath?: boolean }) {
-  const { workspace, activeConnectionId, selectConnection, expanded, toggleExpanded } = useApp();
+function ConnectionRow({ row }: { row: Extract<Row, { kind: "connection" }> }) {
+  const { workspace, activeConnectionId, selectConnection, toggleExpanded } = useApp();
+  const { conn } = row;
   const color = envColor(conn.env);
-  const key = `c:${conn.id}`;
-  const open = !!expanded[key];
   return (
-    <>
-    <div className={`node ${activeConnectionId === conn.id ? "sel" : ""}`} style={pad(depth)} onClick={() => selectConnection(conn.id)}
-      role="treeitem" aria-expanded={open}>
-      <button className="tw ms twisty" aria-label={t(open ? "schema.collapse" : "schema.expand")}
-        onClick={(e) => { e.stopPropagation(); toggleExpanded(key); }}>{open ? "expand_more" : "chevron_right"}</button>
+    <div className={`node ${activeConnectionId === conn.id ? "sel" : ""}`} style={pad(row.depth)} onClick={() => selectConnection(conn.id)}
+      role="treeitem" aria-expanded={row.open}>
+      <button className="tw ms twisty" aria-label={t(row.open ? "schema.collapse" : "schema.expand")}
+        onClick={(e) => { e.stopPropagation(); toggleExpanded(row.key); }}>{row.open ? "expand_more" : "chevron_right"}</button>
       <span className="env-dot" style={{ background: color }} />
-      <span className="lbl"><b>{conn.name}</b>{showPath && <span style={{ color: "var(--on-surface-var)", fontWeight: 400 }}> {groupPath(workspace.groups, conn.group)}</span>}</span>
+      <span className="lbl"><b>{conn.name}</b>{row.showPath && <span style={{ color: "var(--on-surface-var)", fontWeight: 400 }}> {groupPath(workspace.groups, conn.group)}</span>}</span>
       {conn.env === "prod" && <Icon name="lock" small style={{ color: "var(--env-prod)" }} />}
       <span className="meta"><span className="env-tag" style={{ color, borderColor: color }}>{t(`env.${conn.env}` as MessageKey)}</span></span>
     </div>
-    {open && <SchemaBranch connectionId={conn.id} depth={depth + 1} />}
-    </>
   );
 }

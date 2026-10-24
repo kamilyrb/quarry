@@ -1,6 +1,7 @@
 // Virtualized result table (ADR-0013): TanStack Virtual for rows, our own <table> for everything else.
 // Column widths are fixed (measured once from a sample), so they never jump while scrolling.
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { copyText } from "../../components/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CellValue, Column } from "../../api";
 import { t } from "../../i18n";
@@ -40,20 +41,6 @@ export function toTsv(values: CellValue[]): string {
     const s = display(v);
     return /[\t\n\r"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }).join("\t");
-}
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // Older webviews: fall back to a temporary textarea.
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-  }
 }
 
 /** `col === null` selects the whole row. */

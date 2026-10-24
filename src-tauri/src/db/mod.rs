@@ -14,6 +14,7 @@
 //! running the next statement in it.
 
 pub mod metadata;
+pub mod structure;
 mod value;
 
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
 pub use metadata::{ColumnInfo, SchemaTree};
+pub use structure::RelationDetails;
 use value::Cell;
 
 /// Rows returned to the UI per query until paging lands with the result grid.
@@ -589,11 +591,25 @@ impl Session {
 
     /// Runs one of our own catalog queries (never user SQL, so no classifier) on the metadata connection,
     /// inside a `READ ONLY` transaction with a pinned `search_path`, always rolled back.
-    async fn catalog_query(
+    pub(super) async fn catalog_query(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
     ) -> AppResult<Vec<Row>> {
+        Ok(self
+            .catalog_queries(&[sql], params)
+            .await?
+            .pop()
+            .unwrap_or_default())
+    }
+
+    /// Several catalog queries with the same parameters in one `REPEATABLE READ` transaction, so
+    /// they see the catalog at the same moment.
+    pub(super) async fn catalog_queries(
+        &self,
+        queries: &[&'static str],
+        params: &[&(dyn ToSql + Sync)],
+    ) -> AppResult<Vec<Vec<Row>>> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(AppError::NotConnected);
         }
@@ -603,15 +619,23 @@ impl Session {
         }
         let client = guard.as_mut().expect("opened above");
         let result = async {
-            let tx = client.build_transaction().read_only(true).start().await?;
+            let tx = client
+                .build_transaction()
+                .read_only(true)
+                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                .start()
+                .await?;
             tx.batch_execute(&format!(
                 "{PINNED_SEARCH_PATH}; SET LOCAL statement_timeout = '{CATALOG_STATEMENT_TIMEOUT}'; \
                  SET LOCAL lock_timeout = '{READ_ONLY_LOCK_TIMEOUT}'"
             ))
             .await?;
-            let rows = tx.query(sql, params).await?;
+            let mut all = Vec::with_capacity(queries.len());
+            for sql in queries {
+                all.push(tx.query(*sql, params).await?);
+            }
             tx.rollback().await?;
-            Ok::<_, AppError>(rows)
+            Ok::<_, AppError>(all)
         }
         .await;
         // Unknown transaction state: drop the connection; the next catalog query opens a new one.
