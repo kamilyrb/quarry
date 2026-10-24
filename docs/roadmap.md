@@ -2,49 +2,54 @@
 
 Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
-## Durum (2026-10-24)
+## Durum (2026-10-24) — yeni oturum buradan devam eder
 
-**Bitti:** Tauri 2 + React iskeleti, Material 3 stilleri, i18n (en), mock/Tauri API katmanı, workspace modeli ve
-JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment görünümü, ortam filtresi), danger zone
-çerçeve/rozet/şerit, durum çubuğu.
-- **SQL sınıflandırıcı** (`src-tauri/src/classifier.rs`, `pg_query`, ADR-0010).
-- **PostgreSQL oturumu ve çalıştırıcı** (`src-tauri/src/db/`, ADR-0011): keychain'de şifre, read-only
-  katmanları (BEGIN READ ONLY + SET LOCAL + ayar doğrulama + volatile fonksiyon kontrolü + portal limiti +
-  advisory lock kontrolü), yetki uyarıları, uzak hostlarda zorunlu TLS, korumalı bağlantı değişiklikleri için
-  onaylı komut. db-safety-reviewer'dan iki tur geçti; kalan bilinen boşluk: yalan volatility etiketli / view içindeki
-  kullanıcı fonksiyonları (sadece salt-okuma DB rolü kapatır, ADR-0011).
-  Tauri command'ları ve mock API hazır; SQL konsolu henüz yok.
-- **Bağlantı / grup dialog'ları** (`src/features/connections/`, ADR-0012): yeni/düzenle, zorunlu ortam,
-  prod önerisi, gerçek "Test connection" (`test_connection`), korumalı değişiklikte ad yazarak onay, bağlantı +
-  şifre tek çağrıda (hedef değişince eski şifre silinir), benzersiz bağlantı adları. db-safety-reviewer'dan geçti.
-  Bağlantı/grup silme henüz yok.
-- **SQL konsolu** (`src/features/console/`, ADR-0013): sekmeler (ortam renkli), CodeMirror 6 editör (PostgreSQL
-  sözdizimi, ⌘↵ imleçteki statement'ı ya da seçimi çalıştırır), TanStack Virtual ile sonuç grid'i, Messages paneli,
-  iptal, sunucu hatası / read-only ihlali konumunun editörde işaretlenmesi, read-only'de okuma dışı statement'ı
-  göndermeden engelleme, riskli statement'ta (WHERE'siz UPDATE/DELETE, DROP, TRUNCATE; staging'de her yazma) onay,
-  yetki uyarıları şeridi. Native uygulamada gerçek PostgreSQL ile uçtan uca denendi.
-- **Şema ağacı** (`src/features/explorer/SchemaTree.tsx`, `src-tauri/src/db/metadata.rs`, ADR-0014):
-  şema → tablolar / view'lar / foreign / sequence / fonksiyonlar → kolonlar (PK/FK, tip, NULL'lanabilirlik), tahmini
-  satır sayısı, çift tıkla `SELECT … LIMIT 100` konsolu. Katalog sorguları read-only oturumda READ ONLY transaction'da.
-- **Sonuç grid'i iyileştirmeleri** (ADR-0015): sorgu başına satır limiti (100 / 1.000 / 10.000 / 100.000),
-  kesilen okumalarda "daha yüksek limitle yeniden çalıştır" (yazmalarda yok), sabit ve sürüklenebilir kolon genişlikleri,
-  hücre / satır seçimi, ⌘C ile kopyalama (satır TSV).
-- **Write unlock** (ADR-0016): prod'da gerekçe + veritabanı adı + 5/10/30 dk ile yazma açma (backend
-  durumu, süre dolunca kendiliğinden kapanır, "Lock now"), açıkken her yazma ad yazılarak onaylanır ve kendi
-  `READ WRITE` transaction'ında çalışır, `BEGIN`/`COMMIT`/`SET` yine engelli, okumalar read-only kalır. Yerel JSONL
-  audit log (`~/Library/Application Support/io.socradar.socviewer/audit.log`), fail closed.
-- **Bağlantı / grup silme** (ADR-0017): prod / read-only bağlantı ad yazılarak silinir; oturum kapanır
-  (unlock açıksa audit'e `lock`), keychain kaydı silinir, sekmeler kapanır. Sadece boş gruplar silinir.
-- Testler: 80 Rust (34'ü gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
-  yoksa atlanır) + 39 frontend.
+**Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
+- **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
+  `src/api/` arkasında Tauri / mock API (tarayıcıda `npm run dev` mock ile çalışır), workspace JSON kalıcılığı,
+  gruplarla gezgin, danger zone (çerçeve, rozet, şerit, durum çubuğu).
+- **SQL sınıflandırıcı** (`src-tauri/src/classifier.rs`, `pg_query`, ADR-0010): fail-closed, iç içe DML / kilit /
+  yan etkili fonksiyon tespiti, risk bayrakları.
+- **Oturum ve çalıştırıcı** (`src-tauri/src/db/`, ADR-0011): read-only'de her statement tek başına `BEGIN READ ONLY`
+  içinde (ayarlar `SHOW` ile doğrulanır, `search_path` sabitlenir, volatile kullanıcı kodu kontrolü, portal ile satır
+  limiti, advisory lock kontrolü), uzak hostlarda zorunlu TLS, iptal sayacı, yetki uyarıları. Şifreler keychain'de,
+  uygulama açıkken bellekte önbellek (`secrets.rs`).
+- **Bağlantı / grup dialog'ları** (ADR-0012): zorunlu ortam, prod önerisi, Test connection, korumalı değişiklikte ad
+  yazarak onay, bağlantı + şifre tek çağrıda. **Silme** (ADR-0017): korumalı bağlantı ad yazılarak; sadece boş grup.
+- **SQL konsolu** (`src/features/console/`, ADR-0013): sekmeler, CodeMirror 6, ⌘↵ imleçteki statement, TanStack
+  Virtual grid, iptal, hata konumu işaretleme, riskli statement onayı. **Grid** (ADR-0015): satır limiti seçimi,
+  read-only okumalarda "daha fazla getir", kolon boyutlandırma, hücre/satır kopyalama.
+- **Şema ağacı** (ADR-0014): ayrı, her zaman read-only metadata bağlantısı; şema → nesneler → kolonlar.
+- **Write unlock** (ADR-0016): prod'da gerekçe + DB adı + 5/10/30 dk; her yazma ad yazılarak, kendi `READ WRITE`
+  transaction'ında; sonrasında bağlantı yenilenir; `BEGIN`/`COMMIT`/`SET` engelli; JSONL audit log
+  (`~/Library/Application Support/io.socradar.socviewer/audit.log`, 0600, fail closed).
+- Testler: **80 Rust** (34'ü gerçek PostgreSQL ister, yoksa atlanır) + **39 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0017). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
-**Sıradaki (Faz 1 devamı), önerilen sıra:**
-1. Audit log görüntüleyici; sorgu geçmişi (yerel).
+**Sıradaki (önerilen sıra):**
+1. **Audit log görüntüleyici + yerel sorgu geçmişi** (gezgin çubuğundaki "History"). Karar gerekecek: sorgu geçmişi
+   nerede (JSONL mi SQLite mi), prod sorguları geçmişe metin olarak yazılsın mı (müşteri verisi içerebilir).
 2. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+   katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
-Not: Native uygulama gerçek PostgreSQL ile uçtan uca denendi (2026-10-24): bağlantı, keychain, read-only transaction,
-1000 satır sınırı, engellenen DELETE/SET, sunucu hatası. Tasarım sadeleştirme keşifleri
-`docs/design/mockup-v2-compact.html` ve `mockup-v3-layout.html`'de; şimdilik mevcut tasarımla devam (Kamil).
+**Çalışma notları (yeni oturum için):**
+- Rust: `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Kontroller: `cd src-tauri && cargo fmt && cargo clippy
+  --all-targets -- -D warnings && cargo test`; frontend `npm run typecheck && npm test`.
+- Entegrasyon testleri için **geçici PostgreSQL** (kullanıcının Postgres.app sunucusuna dokunmaz; unix soket kapalı,
+  sadece TCP 55432):
+  `pg_ctl -D <scratch>/pgdata -o "-p 55432 -k '' -c listen_addresses=localhost" start` (Postgres.app 16 binary'leri,
+  `initdb -U postgres --pwfile` ile şifre `testpw`), sonra
+  `SOCVIEWER_TEST_PG=postgres://postgres:testpw@localhost:55432/postgres cargo test`.
+  Bu sunucuda `log_statement = all` açık ve `public.users` (2500 satır) var.
+- Güvenlik davranışı değişen her iş `db-safety-reviewer`'dan geçer; inceleme ajanlarına **dblink / postgres_fdw yasak,
+  sadece port 55432** kuralı açıkça verilmeli (bir kez dblink unix soket üzerinden başka sunucuya yazdı).
+- `npm run tauri dev` Rust dosyası değişince (testler dahil) yeniden derler; imza değiştiği için macOS keychain her
+  derlemede bir kez sorar (Apple Developer hesabı yok; imzalama Faz 2 notunda). Native pencereyi Claude süremez
+  (ekran kaydı/erişilebilirlik izni yok): native testler Kamil'in tıklaması + sunucu logu ile yapıldı.
+- Kamil'in kararları: tasarım şimdilik mevcut haliyle (sadeleştirme keşifleri `docs/design/mockup-v2-compact.html`,
+  `mockup-v3-layout.html`); prod'da tehlikeli yetkili rol reddedilmez, uyarılır; read-only'de sadece volatile kullanıcı
+  kodu engellenir; Touch ID imzalı sürüme kadar yok.
 
 ## Faz 1: Çekirdek (MVP)
 
