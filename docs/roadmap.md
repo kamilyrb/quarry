@@ -66,6 +66,8 @@ Not: Native uygulama gerçek PostgreSQL ile uçtan uca denendi (2026-10-24): ba�
 | SSH tüneli, SSL | 🟡 | `russh` |
 | Audit log, write unlock, onay akışları | 🟢 | |
 | Tahmini etkilenecek satır sayısı | 🟡 | EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
+| Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
+| Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
 
 ## Faz 3: Akıllı özellikler
 
