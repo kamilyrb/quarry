@@ -181,6 +181,9 @@ type Row = { tb: TableHealth; findings: Finding[]; level: Level };
 function Tables({ connection, rows, attentionCount, now }: { connection: Connection; rows: Row[]; attentionCount: number; now: number }) {
   const openStructure = useApp((s) => s.openStructure);
   const [onlyAttention, setOnlyAttention] = useState(attentionCount > 0);
+  // Follow the data when it changes between "some need attention" and "none": an empty filter shows nothing.
+  const anyAttention = attentionCount > 0;
+  useEffect(() => { setOnlyAttention(anyAttention); }, [anyAttention]);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ by: Sort; desc: boolean }>({ by: "status", desc: true });
   const q = search.trim().toLowerCase();
