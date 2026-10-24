@@ -59,7 +59,8 @@ fn as_read(sql: &str) -> Statement {
 }
 
 /// Tests that create and drop schemas run one at a time: a catalog read in one of them could
-/// otherwise meet an object another one is dropping ("cache lookup failed").
+/// otherwise meet an object another one is dropping ("cache lookup failed"). Tests that a planted
+/// object would break take it too.
 static SCHEMA_DDL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn scalar(s: &Session, sql: &str) -> Value {
@@ -887,6 +888,100 @@ async fn schema_graph_has_tables_columns_and_foreign_keys() {
 }
 
 #[tokio::test]
+async fn health_reports_maintenance_wraparound_and_xmin_holders() {
+    let _ddl = SCHEMA_DDL.lock().await;
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "DROP SCHEMA IF EXISTS socviewer_health CASCADE",
+        "CREATE SCHEMA socviewer_health",
+        "CREATE TABLE socviewer_health.busy (id int) WITH (autovacuum_enabled = false, autovacuum_vacuum_scale_factor = 0.5)",
+        "INSERT INTO socviewer_health.busy SELECT generate_series(1, 1000)",
+        "ANALYZE socviewer_health.busy",
+        "DELETE FROM socviewer_health.busy WHERE id <= 400",
+        // An open session reports its statistics only every ~10 s when idle; this makes it immediate.
+        "SELECT pg_stat_force_next_flush()",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    // Statistics reach the views when the writing session goes idle; give them a moment.
+    let mut health = ro.health().await.unwrap();
+    for _ in 0..20 {
+        if health
+            .tables
+            .iter()
+            .any(|t| t.name == "busy" && t.dead_rows >= 400)
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        health = ro.health().await.unwrap();
+    }
+    let db = &health.database;
+    assert!(db.xid_age > 0 && db.freeze_max_age > 0 && db.autovacuum);
+    assert!(db.full_visibility, "the test role is a superuser");
+    let busy = health
+        .tables
+        .iter()
+        .find(|t| t.schema == "socviewer_health" && t.name == "busy")
+        .unwrap();
+    assert_eq!(busy.dead_rows, 400);
+    assert!(!busy.autovacuum_enabled);
+    assert!(busy.last_analyze.is_some() && busy.last_vacuum.is_none());
+    // threshold 50 (default) + 0.5 (override) * 1000 rows
+    assert!(
+        (busy.vacuum_threshold - 550.0).abs() < 1.0,
+        "{}",
+        busy.vacuum_threshold
+    );
+    assert!(busy.xid_age > 0);
+    // Sessions that hold back the xmin horizon. Other tests run in parallel and the list keeps only
+    // the oldest few, so another session uses up transaction IDs to make ours the oldest.
+    let Some(other) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let pid = scalar(&rw, "SELECT pg_backend_pid()::text").await;
+    let holds = |holders: &[crate::db::health::XminHolder]| {
+        holders.iter().any(|h| {
+            json!(h.id) == pid && h.age >= 300 && h.state.as_deref() == Some("idle in transaction")
+        })
+    };
+    // A reader in a REPEATABLE READ snapshot: backend_xmin.
+    rw.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        .await
+        .unwrap();
+    rw.execute("SELECT count(*) FROM socviewer_health.busy")
+        .await
+        .unwrap();
+    for _ in 0..300 {
+        other.execute("SELECT pg_current_xact_id()").await.unwrap();
+    }
+    let holders = ro.health().await.unwrap().xmin_holders;
+    assert!(holds(&holders), "{holders:?}");
+    rw.execute("ROLLBACK").await.unwrap();
+    // A writer idle in a READ COMMITTED transaction: no backend_xmin, only a backend_xid.
+    rw.execute("BEGIN").await.unwrap();
+    rw.execute("INSERT INTO socviewer_health.busy VALUES (1)")
+        .await
+        .unwrap();
+    for _ in 0..300 {
+        other.execute("SELECT pg_current_xact_id()").await.unwrap();
+    }
+    let holders = ro.health().await.unwrap().xmin_holders;
+    assert!(holds(&holders), "{holders:?}");
+    rw.execute("ROLLBACK").await.unwrap();
+    rw.execute("DROP SCHEMA socviewer_health CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {
         return;
@@ -1285,6 +1380,9 @@ mod unlock {
 
     #[tokio::test]
     async fn an_unlocked_write_leaves_no_session_state_behind() {
+        // Its read-only checks use `=`; the planted-functions test briefly owns a volatile `=` operator,
+        // which the (deliberately name-based) volatility check would refuse.
+        let _ddl = super::SCHEMA_DDL.lock().await;
         let Some(admin) = open(Environment::Dev, false).await else {
             return;
         };

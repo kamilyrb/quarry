@@ -68,7 +68,7 @@ const RAIL: { id: Rail; icon: string; label: MessageKey; planned?: boolean }[] =
   { id: "history", icon: "history", label: "rail.history" },
   { id: "diagram", icon: "schema", label: "rail.diagram" },
   { id: "dashboards", icon: "dashboard", label: "rail.dashboards", planned: true },
-  { id: "insights", icon: "monitoring", label: "rail.insights", planned: true },
+  { id: "insights", icon: "monitoring", label: "rail.insights" },
 ];
 
 export function NavRail() {

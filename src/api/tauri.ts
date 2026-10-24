@@ -22,6 +22,7 @@ export const tauriApi: Api = {
   classifySql: (sql) => invoke("classify_sql", { sql }),
   listSchema: (connectionId) => invoke("list_schema", { connectionId }),
   listColumns: (connectionId, relation) => invoke("list_columns", { connectionId, relation }),
+  databaseHealth: (connectionId) => invoke("database_health", { connectionId }),
   schemaGraph: (connectionId, schema) => invoke("schema_graph", { connectionId, schema }),
   describeRelation: (connectionId, relation) => invoke("describe_relation", { connectionId, relation }),
   listHistory: (query = {}) => invoke("list_history", { ...query }),

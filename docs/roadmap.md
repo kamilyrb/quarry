@@ -36,12 +36,16 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   tablodan büyük şemada odak tablosu + 1–3 adım komşular; başka şemaya giden FK'ler stub kutu; tıkla-vurgula,
   çift tık yapı sekmesi. Girişler: gezginde şema satırı düğmesi ve sol çubuktaki Diagram. Katalog satırları artık
   `try_get` ile okunuyor (eşzamanlı DROP'ta panic → release'te uygulama kapanması düzeltildi).
-- Testler: **96 Rust** (36'sı gerçek PostgreSQL ister, yoksa atlanır) + **57 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0020). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Health çekirdeği** (ADR-0021): Insights rail → bağlantı başına Health sekmesi; XID / multixact wraparound,
+  autovacuum, tablo bakımı (ölü satır, son vacuum / analyze, tetik noktaları, stale statistics), çalışan vacuum'lar,
+  vacuum'u geride tutan oturum / prepared / slot'lar. Sadece istatistik görünümleri, kilitsiz, sorgu metni yok;
+  yenileme elle ya da 30 sn+. Eşikler `src/features/health/assess.ts`'te.
+- Testler: **97 Rust** (37'si gerçek PostgreSQL ister, yoksa atlanır) + **64 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0021). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Yapı sekmesi, yeni ağaç ve ER diyagramı native uygulamada denenmedi (sadece tarayıcıda mock + Rust entegrasyon
-   testleri).
+1. Yapı sekmesi, yeni ağaç, ER diyagramı ve Health native uygulamada denenmedi (sadece tarayıcıda mock + Rust
+   entegrasyon testleri).
 2. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
 3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
@@ -88,6 +92,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Export: CSV, JSON, SQL INSERT, Markdown, XLSX | 🟢 | |
 | SSH tüneli, SSL | 🟡 | `russh` |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
+| **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |
 | Tahmini etkilenecek satır sayısı | 🟡 | EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
 | Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
 | Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
@@ -101,16 +106,23 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | ER diyagramı (otomatik yerleşim) ✅ | 🟡 | `elkjs`, ADR-0020 |
 | Ortamlar arası şema karşılaştırma | 🔴 | Diff + migration üretimi |
 
-## Faz 4: Performans içgörüleri (sonra)
+## Faz 4: Performans ve sağlık içgörüleri (sonra)
 
-Hepsi okuma tabanlı, yani prod'da güvenle kullanılabilir.
+Insights rail'inde, Faz 2'deki Health çekirdeğinin üstüne. Hepsi okuma tabanlı, yani prod'da güvenle kullanılabilir.
+Ortak kurallar: boyutlar kilit almadan `pg_class` tahminlerinden; yenileme elle (otomatik yenileme isteğe bağlı,
+en az 30 sn); `pg_stat_activity` sorgu metinleri sadece ekranda, diske asla; rolde `pg_monitor` yoksa eksik görünen
+veri ekranda söylenir; her metrikte yeşil / sarı / kırmızı eşik.
 
 | Özellik | Zorluk | Not |
 |---|---|---|
-| Aktif oturumlar, bekleme olayları, cancel/kill | 🟡 | `pg_stat_activity`. Kill, prod'da yazma gibi korunur |
-| En yavaş / en sık sorgular | 🟡 | `pg_stat_statements` eklentisi kurulu olmalı |
+| Aktif oturumlar, uzun sorgular, idle in transaction, bağlantı kullanımı | 🟡 | `pg_stat_activity`, `max_connections` |
 | Kilitler ve bloklama zincirleri | 🟡 | `pg_locks` + `pg_blocking_pids()` |
-| Kullanılmayan / kopya index'ler, bloat, vacuum durumu | 🟡 | `pg_stat_user_indexes`, `pg_stat_user_tables` |
+| Oturum cancel / kill | 🟡 | Kill, prod'da yazma gibi korunur (onay + audit) |
+| Index sağlığı: kullanılmayan, kopya, geçersiz index'ler | 🟡 | `pg_stat_user_indexes`, `pg_index.indisvalid` |
+| Replication gecikmesi, WAL tutan pasif slot'lar | 🟡 | `pg_stat_replication`, `pg_replication_slots`; replica'da farklı görünümler |
+| Genel göstergeler: cache hit, temp dosya, deadlock, istatistik sıfırlanma zamanı | 🟢 | `pg_stat_database` |
+| En yavaş / en sık sorgular | 🟡 | `pg_stat_statements` eklentisi kurulu olmalı |
+| Bloat tahmini | 🟡 | İstatistik tabanlı tahmin; kesin ölçüm (`pgstattuple`) tabloyu tarar, prod'da yok |
 | Plan karşılaştırma (çalıştırmalar / ortamlar arası) | 🔴 | |
 
 ## Faz 5: Veri görselleştirme ve dashboard'lar (sonra)

@@ -5,6 +5,8 @@ import { HistoryPanel } from "../features/history/HistoryPanel";
 import { StructureView } from "../features/structure/StructureView";
 import { DiagramView } from "../features/diagram/DiagramView";
 import { DiagramPanel } from "../features/diagram/DiagramPanel";
+import { HealthView } from "../features/health/HealthView";
+import { InsightsPanel } from "../features/health/InsightsPanel";
 import { t, type MessageKey } from "../i18n";
 import { envColor, groupPath, inheritedSsh, isReadOnly, isUnlocked } from "../safety/environment";
 import { useActiveConnection, useApp } from "../state/store";
@@ -44,7 +46,7 @@ export default function App() {
       <DangerStrip />
       <div className="body" style={{ gridTemplateColumns: "72px 300px 1fr" }}>
         <NavRail />
-        {rail === "history" ? <HistoryPanel /> : rail === "diagram" ? <DiagramPanel /> : <Explorer />}
+        {rail === "history" ? <HistoryPanel /> : rail === "diagram" ? <DiagramPanel /> : rail === "insights" ? <InsightsPanel /> : <Explorer />}
         <Main />
       </div>
       <StatusBar />
@@ -69,6 +71,8 @@ function Main() {
           ? <StructureView key={tab.id} connection={connection} relation={tab.relation} />
           : tab.kind === "diagram" && tab.schema
             ? <DiagramView key={tab.id} connection={connection} schema={tab.schema} />
+            : tab.kind === "health"
+              ? <HealthView key={tab.id} connection={connection} />
             : <Console key={tab.id} tab={tab} connection={connection} />}
       </div>
     </main>

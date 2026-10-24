@@ -186,6 +186,74 @@ export interface SchemaGraph {
   foreignKeys: { oid: number; name: string; from: GraphEnd; to: GraphEnd }[];
 }
 
+// Mirrors src-tauri/src/db/health.rs (ADR-0021). Times are Unix seconds.
+export interface DatabaseHealth {
+  name: string;
+  xidAge: number;
+  mxidAge: number;
+  freezeMaxAge: number;
+  multixactFreezeMaxAge: number;
+  autovacuum: boolean;
+  inRecovery: boolean;
+  serverStarted: number | null;
+  statsReset: number | null;
+  /** The role can see every session's details (pg_read_all_stats / pg_monitor). */
+  fullVisibility: boolean;
+}
+
+export interface TableHealth {
+  oid: number;
+  schema: string;
+  name: string;
+  estimatedRows: number;
+  estimatedBytes: number;
+  liveRows: number;
+  deadRows: number;
+  modifiedSinceAnalyze: number;
+  lastVacuum: number | null;
+  lastAutovacuum: number | null;
+  lastAnalyze: number | null;
+  lastAutoanalyze: number | null;
+  vacuumCount: number;
+  autovacuumCount: number;
+  analyzeCount: number;
+  autoanalyzeCount: number;
+  xidAge: number;
+  mxidAge: number;
+  vacuumThreshold: number;
+  analyzeThreshold: number;
+  autovacuumEnabled: boolean;
+}
+
+export interface VacuumProgress {
+  pid: number;
+  table: string | null;
+  phase: string;
+  heapBlocksTotal: number;
+  heapBlocksScanned: number;
+  heapBlocksVacuumed: number;
+  indexPasses: number;
+  autovacuum: boolean;
+  runningSeconds: number | null;
+}
+
+export interface XminHolder {
+  kind: "session" | "prepared" | "slot";
+  id: string;
+  age: number;
+  state: string | null;
+  user: string | null;
+  application: string | null;
+  since: number | null;
+}
+
+export interface Health {
+  database: DatabaseHealth;
+  tables: TableHealth[];
+  vacuums: VacuumProgress[];
+  xminHolders: XminHolder[];
+}
+
 // Mirrors src-tauri/src/history.rs (ADR-0018).
 export type HistoryOutcome = "ok" | "error" | "blocked" | "cancelled";
 
@@ -309,6 +377,8 @@ export interface Api {
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;
   listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;
+  /** Wraparound, table maintenance, running vacuums and xmin holders (read-only statistics). */
+  databaseHealth(connectionId: string): Promise<Health>;
   /** Tables, columns and foreign keys of one schema, for the ER diagram. */
   schemaGraph(connectionId: string, schema: string): Promise<SchemaGraph>;
   /** Structure and generated DDL of one relation (read-only catalog queries). */

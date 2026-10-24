@@ -266,6 +266,25 @@ table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mo
 .ddl { margin: 0; padding: 14px 16px; font: 12.5px/1.7 var(--mono); white-space: pre; overflow: auto; }
 
 /* ER view */
+/* health view */
+.v-health { display: grid; grid-template-rows: 44px 1fr; min-height: 0; min-width: 0; }
+.v-health .toolbar { gap: 10px; padding: 0 14px; }
+.v-health .toolbar > * { flex: none; white-space: nowrap; }
+.v-health .card h3 .chip { font-weight: 500; }
+.hcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.hcard { --lvl: var(--env-dev); background: var(--surface-low); border: 1px solid var(--outline-var); border-left: 4px solid var(--lvl); border-radius: 12px; padding: 12px 14px; display: grid; gap: 4px; }
+.hcard.info { --lvl: var(--primary); } .hcard.warn { --lvl: var(--warn); } .hcard.crit { --lvl: var(--error); }
+.hcard-t { font-size: 12px; color: var(--on-surface-var); font-weight: 600; }
+.hcard-v { font-size: 24px; font-weight: 600; }
+.hcard-s { font-size: 11.5px; color: var(--on-surface-var); }
+.hbar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--on-surface) 10%, transparent); overflow: hidden; }
+.hbar > span { display: block; height: 100%; background: var(--lvl, var(--primary)); }
+.hbar.inline { display: inline-block; width: 90px; vertical-align: middle; }
+.hbadge { --lvl: var(--env-dev); display: inline-flex; align-items: center; gap: 3px; margin: 2px 4px 2px 0; padding: 0 7px 0 4px; border-radius: 10px; font: 600 11px var(--font);
+  color: var(--lvl); background: color-mix(in srgb, var(--lvl) 14%, transparent); white-space: nowrap; }
+.hbadge.info { --lvl: var(--primary); } .hbadge.warn { --lvl: var(--warn); } .hbadge.crit { --lvl: var(--error); }
+.hbadge .ms { font-size: 14px; }
+
 .v-diagram { display: grid; grid-template-rows: 44px 1fr; min-height: 0; min-width: 0; }
 .v-diagram .toolbar { gap: 8px; padding: 0 12px; }
 .v-diagram .toolbar > * { flex: none; white-space: nowrap; }

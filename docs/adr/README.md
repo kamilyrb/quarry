@@ -24,3 +24,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0018 | [Yerel sorgu geçmişi ve audit görüntüleyici](0018-sorgu-gecmisi-ve-audit-goruntuleyici.md)      | Kabul edildi  | 2026-10-24 |
 | 0019 | [Şema ağacında arama ve sanallaştırma; tablo yapısı ve DDL](0019-sema-aramasi-ve-tablo-yapisi.md) | Kabul edildi  | 2026-10-24 |
 | 0020 | [ER diyagramı](0020-er-diyagrami.md)                                                       | Kabul edildi  | 2026-10-24 |
+| 0021 | [Veritabanı sağlığı (Insights, Health çekirdeği)](0021-veritabani-sagligi.md)                 | Kabul edildi  | 2026-10-24 |

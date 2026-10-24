@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type ColumnInfo, type Health, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
@@ -14,8 +14,8 @@ export type DialogState =
 
 export interface ConsoleTab {
   id: string;
-  /** A SQL console, the structure view of one relation (ADR-0019) or a schema's ER diagram (ADR-0020). */
-  kind?: "console" | "structure" | "diagram";
+  /** A SQL console, a relation's structure (ADR-0019), a schema's ER diagram (ADR-0020) or database health (ADR-0021). */
+  kind?: "console" | "structure" | "diagram" | "health";
   relation?: { oid: number; schema: string; name: string };
   schema?: string;
   connectionId: string;
@@ -46,6 +46,9 @@ export interface RunState {
 }
 
 export type Loadable<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; error: ApiError };
+
+/** Health is fetched again on refresh; the last result stays visible meanwhile. `at`: fetch time (ms). */
+export type HealthState = Loadable<Health> & { at?: number; refreshing?: boolean };
 
 export const emptyRun: RunState = { last: null, running: false, result: null, error: null, blocked: null, mark: null, log: [] };
 
@@ -80,6 +83,8 @@ interface AppState {
   details: Record<string, Loadable<RelationDetails>>;
   /** Keyed by `${connectionId}:${schema}`. */
   graphs: Record<string, Loadable<SchemaGraph>>;
+  /** Keyed by connection id. */
+  health: Record<string, HealthState>;
 
   load(): Promise<void>;
   setWorkspace(ws: Workspace): void;
@@ -99,6 +104,13 @@ interface AppState {
   /** Focuses the schema's diagram tab, opening one if needed. */
   openDiagram(connectionId: string, schema: string): void;
   loadGraph(connectionId: string, schema: string, force?: boolean): Promise<void>;
+  /** Focuses the connection's health tab, opening one if needed. */
+  openHealth(connectionId: string): void;
+  /**
+   * Always fetches again (statistics change); a fetch already in flight is not repeated. `background`
+   * (auto refresh) never opens or reopens a connection: without a session it does nothing.
+   */
+  loadHealth(connectionId: string, opts?: { background?: boolean }): Promise<void>;
   activateTab(id: string): void;
   closeTab(id: string): void;
   setTabSql(id: string, sql: string): void;
@@ -142,6 +154,7 @@ export const useApp = create<AppState>((set, get) => ({
   columns: {},
   details: {},
   graphs: {},
+  health: {},
 
   async load() {
     const workspace = await api.getWorkspace();
@@ -166,6 +179,7 @@ export const useApp = create<AppState>((set, get) => ({
       columns: Object.fromEntries(Object.entries(s.columns).filter(([k]) => !k.startsWith(`${connectionId}:`))),
       details: Object.fromEntries(Object.entries(s.details).filter(([k]) => !k.startsWith(`${connectionId}:`))),
       graphs: Object.fromEntries(Object.entries(s.graphs).filter(([k]) => !k.startsWith(`${connectionId}:`))),
+      health: drop(s.health),
     });
   },
   openDialog: (dialog) => set({ dialog }),
@@ -237,6 +251,33 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     set({ graphs: { ...get().graphs, [key]: next } });
+  },
+  openHealth: (connectionId) => {
+    const existing = get().tabs.find((t) => t.kind === "health" && t.connectionId === connectionId);
+    if (existing) {
+      set({ activeTabId: existing.id, activeConnectionId: connectionId });
+      return;
+    }
+    const tab: ConsoleTab = { id: crypto.randomUUID(), kind: "health", connectionId, title: "health", sql: "", rowLimit: 1000 };
+    set({ tabs: [...get().tabs, tab], activeTabId: tab.id, activeConnectionId: connectionId });
+  },
+  loadHealth: async (connectionId, opts) => {
+    const prev = get().health[connectionId];
+    if (prev?.status === "loading" || prev?.refreshing) return;
+    if (opts?.background && !get().sessions[connectionId]) return;
+    // The last result stays visible while refreshing.
+    set({ health: { ...get().health, [connectionId]: prev ? { ...prev, refreshing: true } : { status: "loading" } } });
+    let next: HealthState;
+    try {
+      const call = () => api.databaseHealth(connectionId);
+      next = { status: "ready", data: await (opts?.background ? call() : get().withSession(connectionId, call)), at: Date.now() };
+    } catch (e) {
+      const error = e as ApiError;
+      if (error.code === "not_connected") get().setSession(connectionId, null);
+      next = { status: "error", error };
+    }
+    if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
+    set({ health: { ...get().health, [connectionId]: next } });
   },
   activateTab: (id) => {
     const tab = get().tabs.find((t) => t.id === id);

@@ -8,8 +8,8 @@ use tauri::State;
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
 use crate::db::{
-    ColumnInfo, ExecOptions, QueryResult, RelationDetails, SchemaGraph, SchemaTree, Session,
-    SessionInfo, Sessions,
+    ColumnInfo, ExecOptions, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree,
+    Session, SessionInfo, Sessions,
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
@@ -395,6 +395,15 @@ pub async fn schema_graph(
         .await?
         .schema_graph(&schema)
         .await
+}
+
+/// Wraparound, table maintenance, running vacuums and xmin holders of the connected database.
+#[tauri::command]
+pub async fn database_health(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+) -> AppResult<Health> {
+    sessions.get(&connection_id).await?.health().await
 }
 
 #[tauri::command]

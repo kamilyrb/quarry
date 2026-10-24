@@ -14,6 +14,7 @@
 //! running the next statement in it.
 
 pub mod graph;
+pub mod health;
 pub mod metadata;
 pub mod structure;
 mod value;
@@ -39,6 +40,7 @@ use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
 pub use graph::SchemaGraph;
+pub use health::Health;
 pub use metadata::{ColumnInfo, SchemaTree};
 pub use structure::RelationDetails;
 use value::Cell;

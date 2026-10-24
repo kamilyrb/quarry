@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, Health, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -278,6 +278,34 @@ export function createMockApi(initial: Workspace = sample): Api {
         record(connectionId, sql, null, e as ApiError);
         throw e;
       }
+    },
+    async databaseHealth(connectionId) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      const now = Date.now() / 1000, h = 3600, day = 24 * h;
+      const table = (oid: number, schema: string, name: string, rows: number, extra: Partial<Health["tables"][number]> = {}): Health["tables"][number] => ({
+        oid, schema, name, estimatedRows: rows, estimatedBytes: rows * 120, liveRows: rows, deadRows: Math.round(rows * 0.02),
+        modifiedSinceAnalyze: Math.round(rows * 0.01), lastVacuum: null, lastAutovacuum: now - 3 * h, lastAnalyze: null, lastAutoanalyze: now - 5 * h,
+        vacuumCount: 0, autovacuumCount: 40, analyzeCount: 1, autoanalyzeCount: 60, xidAge: 12_000_000, mxidAge: 3_000,
+        vacuumThreshold: 50 + 0.2 * rows, analyzeThreshold: 50 + 0.1 * rows, autovacuumEnabled: true, ...extra,
+      });
+      const health: Health = {
+        database: { name: "app", xidAge: 186_000_000, mxidAge: 12_000, freezeMaxAge: 200_000_000, multixactFreezeMaxAge: 400_000_000,
+          autovacuum: true, inRecovery: false, serverStarted: now - 40 * day, statsReset: now - 30 * day, fullVisibility: false },
+        tables: [
+          table(1, "public", "users", 2500),
+          table(2, "public", "orders", 184_000, { deadRows: 61_000, lastAutovacuum: now - 9 * day }),
+          table(3, "public", "order_lines", 912_000, { modifiedSinceAnalyze: 410_000, lastAutoanalyze: now - 12 * day }),
+          table(4, "public", "events", 12_400_000, { xidAge: 1_210_000_000, lastAutovacuum: now - 40 * day }),
+          table(8, "billing", "invoices", 51_000, { autovacuumEnabled: false, deadRows: 22_000, lastAutovacuum: null }),
+          table(9, "public", "staging_import", 0, { lastAutovacuum: null, lastAutoanalyze: null, autovacuumCount: 0, autoanalyzeCount: 0, liveRows: 3000, modifiedSinceAnalyze: 3000 }),
+        ],
+        vacuums: [{ pid: 4242, table: "public.events", phase: "scanning heap", heapBlocksTotal: 160_000, heapBlocksScanned: 52_000, heapBlocksVacuumed: 40_000, indexPasses: 0, autovacuum: true, runningSeconds: 640 }],
+        xminHolders: [
+          { kind: "session", id: "31877", age: 4_200_000, state: "idle in transaction", user: "report_job", application: "metabase", since: now - 2 * h },
+          { kind: "slot", id: "old_replica", age: 950_000, state: "inactive", user: null, application: "physical", since: null },
+        ],
+      };
+      return structuredClone(health);
     },
     async schemaGraph(connectionId, schema) {
       if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
