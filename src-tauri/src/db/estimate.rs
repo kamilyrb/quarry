@@ -80,6 +80,27 @@ pub fn rows_from_plan(explain: &Value) -> Option<f64> {
     find(&explain.get(0)?["Plan"]).flatten()
 }
 
+/// Whether the session is inside a transaction block the user opened (or in an unknown state), where
+/// our own BEGIN / ROLLBACK must not run. During the first command of a transaction `now()` and
+/// `statement_timestamp()` are equal; inside an open block they differ; an aborted transaction fails
+/// the query. One simple-protocol message: with the extended protocol the statement timestamp moves
+/// between Parse and Execute. Read-only sessions never keep a transaction open.
+pub(super) async fn in_user_transaction(client: &tokio_postgres::Client) -> bool {
+    let outside = client
+        .simple_query(
+            "SELECT pg_catalog.now() OPERATOR(pg_catalog.=) pg_catalog.statement_timestamp()",
+        )
+        .await
+        .ok()
+        .and_then(|msgs| {
+            msgs.into_iter().find_map(|m| match m {
+                tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(|v| v == "t"),
+                _ => None,
+            })
+        });
+    outside != Some(true)
+}
+
 impl Session {
     pub async fn estimate_rows(&self, sql: &str) -> AppResult<Estimate> {
         let statements = classifier::classify(sql)
@@ -98,24 +119,7 @@ impl Session {
             *guard = None;
         }
         let client = guard.as_mut().ok_or(AppError::NotConnected)?;
-        // In a read-write session the user may have opened a transaction (BEGIN). During the first
-        // command of a transaction both timestamps are equal; inside an open block they differ. An
-        // aborted transaction fails the query. Read-only sessions never keep a transaction open.
-        // One simple-protocol message: with the extended protocol the statement timestamp moves
-        // between Parse and Execute, and the two would never be equal.
-        let outside = client
-            .simple_query(
-                "SELECT pg_catalog.now() OPERATOR(pg_catalog.=) pg_catalog.statement_timestamp()",
-            )
-            .await
-            .ok()
-            .and_then(|msgs| {
-                msgs.into_iter().find_map(|m| match m {
-                    tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(|v| v == "t"),
-                    _ => None,
-                })
-            });
-        if outside != Some(true) {
+        if in_user_transaction(client).await {
             return Ok(Estimate::none("open-transaction", None));
         }
         let result = async {

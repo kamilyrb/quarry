@@ -13,6 +13,7 @@
 //! If the transaction state is ever unknown (a failed `ROLLBACK`), the session is closed instead of
 //! running the next statement in it.
 
+pub mod edit;
 pub mod estimate;
 pub mod graph;
 pub mod health;
@@ -40,6 +41,7 @@ use crate::audit::{AuditEvent, WriteOutcome};
 use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
+pub use edit::{ApplyResult, EditBatch, EditTarget};
 pub use estimate::Estimate;
 pub use graph::SchemaGraph;
 pub use health::Health;
@@ -169,6 +171,10 @@ pub struct Column {
     pub name: String,
     #[serde(rename = "type")]
     pub type_name: String,
+    /// Source table and column number when the column is a plain table column (from the protocol's
+    /// row description), for grid editing (ADR-0026). `None` for expressions.
+    pub table_oid: Option<u32>,
+    pub column_id: Option<i16>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -910,6 +916,8 @@ fn columns(prepared: &tokio_postgres::Statement) -> Vec<Column> {
         .map(|c| Column {
             name: c.name().to_string(),
             type_name: c.type_().name().to_string(),
+            table_oid: c.table_oid(),
+            column_id: c.column_id(),
         })
         .collect()
 }

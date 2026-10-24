@@ -203,6 +203,23 @@ impl History {
         }
     }
 
+    /// A statement that ran successfully outside `execute_query` (grid edits), with one row changed.
+    pub fn record_applied(&self, conn: &Connection, sql: &str) {
+        let statement = match classifier::classify(sql) {
+            Ok(s) if s.len() == 1 => s.into_iter().next().unwrap(),
+            _ => return,
+        };
+        let result = Ok(QueryResult {
+            statement,
+            columns: vec![],
+            rows: vec![],
+            truncated: false,
+            rows_affected: Some(1),
+            duration_ms: 0,
+        });
+        self.record_quietly(conn, sql, &result);
+    }
+
     pub fn record(
         &self,
         conn: &Connection,

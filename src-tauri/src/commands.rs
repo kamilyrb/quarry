@@ -8,8 +8,8 @@ use tauri::State;
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
 use crate::db::{
-    ColumnInfo, Estimate, ExecOptions, Health, QueryResult, RelationDetails, SchemaGraph,
-    SchemaTree, Session, SessionInfo, Sessions,
+    ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, Health, QueryResult,
+    RelationDetails, SchemaGraph, SchemaTree, Session, SessionInfo, Sessions,
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
@@ -361,6 +361,55 @@ pub async fn estimate_rows(
         .await?
         .estimate_rows(&sql)
         .await
+}
+
+/// Whether and how a table can be edited in the grid (ADR-0026). Read-only catalog queries.
+#[tauri::command]
+pub async fn edit_target(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    table: u32,
+) -> AppResult<EditTarget> {
+    sessions.get(&connection_id).await?.edit_target(table).await
+}
+
+/// The statements a grid edit would run, with literals; runs nothing.
+#[tauri::command]
+pub async fn preview_edits(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    batch: EditBatch,
+) -> AppResult<Vec<String>> {
+    sessions
+        .get(&connection_id)
+        .await?
+        .preview_edits(&batch)
+        .await
+}
+
+/// Applies grid edits in one transaction (ADR-0026). Production: only while unlocked, with the
+/// database name, audited like any production write. Each statement goes to the history.
+#[tauri::command]
+pub async fn apply_edits(
+    sessions: State<'_, Sessions>,
+    audit: State<'_, Arc<AuditLog>>,
+    history: State<'_, History>,
+    connection_id: String,
+    batch: EditBatch,
+    confirmation: Option<String>,
+) -> AppResult<ApplyResult> {
+    let session = sessions.get(&connection_id).await?;
+    let conn = session.connection().clone();
+    let record = |event: AuditEvent| audit.record(&conn, event);
+    let result = session
+        .apply_edits(&batch, confirmation.as_deref(), &record)
+        .await;
+    if let Ok(r) = &result {
+        for sql in &r.statements {
+            history.record_applied(&conn, sql);
+        }
+    }
+    result
 }
 
 /// Temporarily allows writes on a production session (ADR-0016). `confirmation` must be the database

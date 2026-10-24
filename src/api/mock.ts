@@ -1,7 +1,7 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
 import { opensReadOnly, protectedChanges } from "../safety/connection";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
 
@@ -194,12 +194,12 @@ export function createMockApi(initial: Workspace = sample): Api {
       [String(i + 1), `user${i + 1}@example.com`, i % 3 === 0, i % 7 === 0 ? null : "2026-10-24 10:00:00+00"]);
     return {
       statement,
-      columns: [
-        { name: "id", type: "int8" },
-        { name: "email", type: "text" },
-        { name: "active", type: "bool" },
-        { name: "created_at", type: "timestamptz" },
-      ],
+      // `SELECT * FROM users` comes from one table (oid 1), so the grid can be edited.
+      columns: (() => {
+        const fromUsers = /^\s*select\s+\*\s+from\s+(public\.)?users\b/i.test(sql);
+        return [["id", "int8"], ["email", "text"], ["active", "bool"], ["created_at", "timestamptz"]].map(([name, type], i) =>
+          ({ name, type, tableOid: fromUsers ? 1 : null, columnId: fromUsers ? i + 1 : null }));
+      })(),
       rows,
       truncated: total > limit,
       rowsAffected: total > limit ? null : rows.length,
@@ -405,6 +405,43 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
 
     async cancelQuery() {},
+    async editTarget(connectionId, table) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      const r = sampleSchema.relations.find((x) => x.oid === table) ?? fail({ code: "invalid", message: "the table no longer exists" });
+      const cols = sampleColumns[table] ?? [];
+      const target: EditTarget = {
+        oid: table, schema: r.schema, name: r.name, primaryKey: cols.filter((c) => c.primaryKey).map((_, i) => i + 1),
+        columns: cols.map((c, i) => ({ id: i + 1, name: c.name, type: c.type, notNull: c.notNull, hasDefault: !!c.default,
+          identityAlways: false, generated: false, exact: !c.type.startsWith("timestamp"),
+          comparable: c.type.startsWith("timestamp") ? null : ("exact" as const) })),
+        problem: r.kind === "table" ? (cols.some((c) => c.primaryKey) ? null : "no-primary-key") : "not-a-table",
+      };
+      return target;
+    },
+    async previewEdits(connectionId, batch) {
+      const t = await this.editTarget(connectionId, batch.table);
+      const name = (id: number) => t.columns.find((c) => c.id === id)!.name;
+      const lit = (v: string | null) => (v === null ? "NULL" : `'${v.replace(/'/g, "''")}'`);
+      const where = (key: { column: number; value: string | null }[]) => key.map((k) => `${name(k.column)} = ${lit(k.value)}`).join(" AND ");
+      return batch.edits.map((e) => e.op === "update"
+        ? `UPDATE ${t.schema}.${t.name} SET ${e.set.map((f) => `${name(f.column)} = ${lit(f.value)}`).join(", ")} WHERE ${where(e.key)}`
+        : e.op === "delete" ? `DELETE FROM ${t.schema}.${t.name} WHERE ${where(e.key)}`
+          : e.values.length === 0 ? `INSERT INTO ${t.schema}.${t.name} DEFAULT VALUES`
+            : `INSERT INTO ${t.schema}.${t.name} (${e.values.map((f) => name(f.column)).join(", ")}) VALUES (${e.values.map((f) => lit(f.value)).join(", ")})`);
+    },
+    async applyEdits(connectionId, batch, confirmation) {
+      const mode = sessions.get(connectionId) ?? fail({ code: "not_connected", message: "not connected" });
+      const c = ws.connections.find((x) => x.id === connectionId)!;
+      if (mode === "read-only" && !unlockedUntil(connectionId)) fail({ code: "read_only_violation", message: "write statement is not allowed on a read-only connection" });
+      if (mode === "read-only" && confirmation !== c.database) fail({ code: "confirmation_required", message: "type the database name to apply changes on production" });
+      const statements = await this.previewEdits(connectionId, batch);
+      if (mode === "read-only") {
+        for (const st of statements) audit.unshift({ ...auditLine(connectionId), event: "write", statement: st, kind: "write", truncated: false, redacted: false });
+        audit.unshift({ ...auditLine(connectionId), event: "write-result", outcome: "committed", rows_affected: statements.length, error: null });
+      }
+      // The mock keeps no table data; the grid applies the changes it sent.
+      return { rows: batch.edits.map(() => null), statements };
+    },
     async estimateRows(connectionId, sql) {
       if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
       const [stmt] = mockClassify(sql);

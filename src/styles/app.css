@@ -142,6 +142,18 @@ button { font: inherit; color: inherit; }
 .chip.danger { color: var(--error); border-color: var(--error); }
 .chip:disabled { opacity: .45; cursor: default; }
 
+/* grid editing */
+.edit-strip { display: flex; align-items: center; gap: 8px; padding: 4px 12px; min-height: 34px; font-size: 12.5px; border-bottom: 1px solid var(--outline-var); }
+.edit-strip .sp { flex: 1; }
+.edit-strip.has-changes { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); }
+.edit-strip .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+.grid tr.deleted td:not(.rn) { text-decoration: line-through; color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); }
+.grid tr.inserted td.rn { color: var(--success); font-weight: 700; }
+.grid tr.inserted td { background: color-mix(in srgb, var(--success) 8%, transparent); }
+.grid td.default { color: var(--outline); font-style: italic; }
+.grid td.cell-edit { padding: 0; }
+.grid td.cell-edit input { width: 100%; height: 100%; border: 2px solid var(--primary); background: var(--surface); color: var(--on-surface); font: inherit; padding: 0 10px; outline: 0; }
+
 /* command palette */
 button.search { font: inherit; cursor: pointer; text-align: left; }
 .palette-scrim { align-items: flex-start; padding-top: 12vh; }
@@ -413,8 +425,9 @@ button.switch { padding: 0; }
 .cm-host { height: 100%; }
 .session-warn { display: flex; gap: 8px; align-items: flex-start; padding: 6px 12px; font-size: 12px;
   background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); }
-.pbody > .result { display: grid; grid-template-rows: auto 1fr; height: 100%; }
-.result .grid-wrap { min-height: 0; }
+.pbody > div.result.on { display: flex; flex-direction: column; height: 100%; }
+.pbody > div.result > * { flex: none; }
+.pbody > div.result > .grid-wrap { flex: 1 1 0; min-height: 0; height: auto; }
 .banner code { font-family: var(--mono); }
 .tab button.x { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }
 

@@ -1,7 +1,9 @@
 // SQL console (ADR-0013). Runs exactly one statement (the one under the cursor, or the selection).
 // The backend enforces every safety rule; this view blocks early, asks for confirmations and explains.
-import { useEffect, useRef, useState } from "react";
-import { api, ROW_LIMITS, type ApiError, type Connection, type Estimate, type SessionInfo, type Statement } from "../../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, ROW_LIMITS, type ApiError, type Connection, type EditTarget, type Estimate, type SessionInfo, type Statement } from "../../api";
+import { ApplyEditsDialog } from "../edit/ApplyEditsDialog";
+import { applyResult, buildBatch, editability, emptyEdits, pendingCount, sourceTable } from "../edit/model";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
@@ -36,9 +38,25 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   const [panel, setPanel] = useState<"results" | "messages">("results");
   const [pending, setPending] = useState<Pending | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const edits = useApp((s) => s.edits[tab.id]) ?? emptyEdits;
+  const setEdits = useApp((s) => s.setEdits);
+  // Grid editing (ADR-0026): only reads of one table with its primary key, on a writable session.
+  const src = useMemo(() => (run.result && run.last?.statement.kind === "read" ? sourceTable(run.result.columns) : null), [run.result, run.last]);
+  const [target, setTarget] = useState<EditTarget | null>(null);
+  useEffect(() => {
+    setTarget(null);
+    if (!src?.table) return;
+    let live = true;
+    useApp.getState().withSession(connection.id, () => api.editTarget(connection.id, src.table!))
+      .then((x) => live && setTarget(x), () => {});
+    return () => { live = false; };
+  }, [src, connection.id]);
   /** Guards against a second ⌘↵ while the first is still being classified. */
   const preparing = useRef(false);
   const mode = session?.mode ?? (opensReadOnly(connection) ? "read-only" : "read-write");
+  const access = mode === "read-write" ? "read-write" : unlocked ? "unlocked" : connection.env === "prod" ? "locked" : "read-only";
+  const ed = run.result && target ? editability(run.result.columns, run.result.rows, target, access) : null;
 
   const mark = (range: { from: number; to: number } | null) => {
     editor.current?.mark(range);
@@ -48,6 +66,10 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   const start = async () => {
     const view = editor.current?.view();
     if (!view || preparing.current || pending || useApp.getState().runs[tab.id]?.running) return;
+    if (pendingCount(useApp.getState().edits[tab.id] ?? emptyEdits) > 0) {
+      useApp.getState().showSnack("edit_note", t("edit.pendingBlocksRun"));
+      return;
+    }
     preparing.current = true;
     try {
       await prepare(view);
@@ -239,6 +261,21 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           )}
         </div>
       </div>
+      {applying && run.result && target && (
+        <ApplyEditsDialog connection={connection} batch={buildBatch(run.result.columns, run.result.rows, target, edits)} prod={access === "unlocked"}
+          unchecked={[...new Set(Object.values(edits.changes).flatMap((row) => Object.keys(row).map(Number)))]
+            .map((i) => target.columns.find((c) => c.id === run.result!.columns[i].columnId))
+            .filter((c) => c && c.comparable === null).map((c) => c!.name)}
+          onClose={() => setApplying(false)}
+          onApplied={(res) => {
+            const result = run.result!;
+            updateRun(tab.id, { result: { ...result, rows: applyResult(result.rows, edits, res.rows) } },
+              { level: "ok", text: t("edit.applied", { count: res.statements.length }) });
+            setEdits(tab.id, null);
+            setApplying(false);
+            useApp.getState().showSnack("done_all", t("edit.applied", { count: res.statements.length }));
+          }} />
+      )}
       {exporting && run.result && (
         <ExportDialog connection={connection} columns={run.result.columns} rows={run.result.rows} truncated={run.result.truncated}
           sql={run.last?.text ?? ""} onClose={() => setExporting(false)} />
@@ -250,6 +287,27 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       )}
     </section>
   );
+
+  function renderEditStrip() {
+    if (!ed || !target || !src?.table) return null;
+    const name = `${target.schema}.${target.name}`;
+    if (ed.reason) {
+      return <div className="edit-strip muted"><Icon name="lock" small />{t(`edit.no.${ed.reason}` as MessageKey, { name })}</div>;
+    }
+    const n = pendingCount(edits);
+    return (
+      <div className={`edit-strip ${n ? "has-changes" : ""}`}>
+        <Icon name="edit" small /><span>{n ? t("edit.pending", { count: n, name }) : t("edit.editable", { name })}</span>
+        <span className="sp" />
+        <button className="chip" onClick={() => setEdits(tab.id, { ...edits, inserted: [...edits.inserted, { id: crypto.randomUUID(), values: {} }] })}>
+          <Icon name="add" />{t("edit.addRow")}</button>
+        {n > 0 && <>
+          <button className="chip" onClick={() => setEdits(tab.id, null)}><Icon name="undo" />{t("edit.discard")}</button>
+          <button className="btn filled" onClick={() => setApplying(true)}><Icon name="done_all" small />{t("edit.review")}</button>
+        </>}
+      </div>
+    );
+  }
 
   function renderResults() {
     const c = connection;
@@ -292,7 +350,9 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
             ? <button className="linkish" onClick={() => rerun(fetchMore)}>{t("console.fetchMore", { count: fetchMore.toLocaleString("en-US") })}</button>
             : <span className="muted">{t("console.raiseLimit")}</span>}
         </div>}
-        <ResultGrid columns={r.columns} rows={r.rows} />
+        {renderEditStrip()}
+        <ResultGrid columns={r.columns} rows={r.rows}
+          edit={ed && !ed.reason ? { columns: ed.columns, state: edits, set: (e) => setEdits(tab.id, e) } : undefined} />
       </div>
     );
   }

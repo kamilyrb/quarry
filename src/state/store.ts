@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, type ApiError, type ColumnInfo, type Health, type SavedQuery, type SavedQueryInput, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
+import type { EditState } from "../features/edit/model";
 
 export type Rail = "explorer" | "saved" | "history" | "diagram" | "dashboards" | "insights" | "settings";
 export type TreeMode = "groups" | "env";
@@ -81,6 +82,8 @@ interface AppState {
   /** Open backend sessions, as last reported by the backend. */
   sessions: Record<string, SessionInfo>;
   runs: Record<string, RunState>;
+  /** Pending grid edits per console tab (ADR-0026). */
+  edits: Record<string, EditState>;
   schemas: Record<string, Loadable<SchemaTree>>;
   /** Keyed by `${connectionId}:${relationOid}`. */
   columns: Record<string, Loadable<ColumnInfo[]>>;
@@ -129,6 +132,7 @@ interface AppState {
   setTabLimit(id: string, rowLimit: number): void;
   setSession(connectionId: string, info: SessionInfo | null): void;
   updateRun(tabId: string, patch: Partial<RunState>, log?: Omit<LogLine, "at">): void;
+  setEdits(tabId: string, edits: EditState | null): void;
   /** The open session, connecting first if needed (`fresh` reconnects). */
   ensureSession(connectionId: string, fresh?: boolean): Promise<SessionInfo>;
   /** Runs `call` with an open session; reconnects once if the backend closed it (nothing ran then). */
@@ -162,6 +166,7 @@ export const useApp = create<AppState>((set, get) => ({
   activeTabId: null,
   sessions: {},
   runs: {},
+  edits: {},
   schemas: {},
   columns: {},
   details: {},
@@ -185,6 +190,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       tabs,
       runs: Object.fromEntries(Object.entries(s.runs).filter(([k]) => !goneTabs.has(k))),
+      edits: Object.fromEntries(Object.entries(s.edits).filter(([k]) => !goneTabs.has(k))),
       activeTabId: active?.id ?? null,
       activeConnectionId: s.activeConnectionId === connectionId ? active?.connectionId ?? null : s.activeConnectionId,
       sessions: drop(s.sessions),
@@ -324,8 +330,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (i < 0) return;
     const rest = tabs.filter((t) => t.id !== id);
     const { [id]: _, ...otherRuns } = runs;
+    const { [id]: __, ...otherEdits } = get().edits;
     const next = activeTabId === id ? rest[Math.max(0, i - 1)] ?? null : rest.find((t) => t.id === activeTabId) ?? null;
-    set({ tabs: rest, runs: otherRuns, activeTabId: next?.id ?? null, activeConnectionId: next?.connectionId ?? get().activeConnectionId });
+    set({ tabs: rest, runs: otherRuns, edits: otherEdits, activeTabId: next?.id ?? null, activeConnectionId: next?.connectionId ?? get().activeConnectionId });
   },
   setTabSql: (id, sql) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, sql } : t)) }),
   setTabLimit: (id, rowLimit) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, rowLimit } : t)) }),
@@ -385,6 +392,10 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (!get().workspace.connections.some((c) => c.id === connectionId)) return;
     set({ columns: { ...get().columns, [key]: next } });
+  },
+  setEdits: (tabId, e) => {
+    const { [tabId]: _, ...rest } = get().edits;
+    set({ edits: e ? { ...rest, [tabId]: e } : rest });
   },
   updateRun: (tabId, patch, line) => {
     const prev = get().runs[tabId] ?? emptyRun;

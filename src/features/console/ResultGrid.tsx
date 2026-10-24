@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { copyText } from "../../components/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CellValue, Column } from "../../api";
+import type { EditState } from "../edit/model";
 import { t } from "../../i18n";
 import { useApp } from "../../state/store";
 
@@ -46,11 +47,68 @@ export function toTsv(values: CellValue[]): string {
 /** `col === null` selects the whole row. */
 type Selection = { row: number; col: number | null } | null;
 
-export function ResultGrid({ columns, rows }: { columns: Column[]; rows: CellValue[][] }) {
+/** Grid editing (ADR-0026): which columns can change, the pending changes and how to update them. */
+export interface GridEdit {
+  columns: boolean[];
+  state: EditState;
+  set(state: EditState): void;
+}
+
+type Editing = { row: number; col: number; text: string } | null;
+
+export function ResultGrid({ columns, rows: loaded, edit }: { columns: Column[]; rows: CellValue[][]; edit?: GridEdit }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<Editing>(null);
+  // New rows follow the loaded ones; their untouched cells are shown as DEFAULT.
+  const inserted = edit?.state.inserted ?? [];
+  const rows = useMemo(() => [...loaded, ...inserted.map(() => columns.map(() => null as CellValue))], [loaded, inserted, columns]);
+  const isNew = (r: number) => r >= loaded.length;
+  const changed = (r: number, c: number): string | null | undefined => {
+    if (!edit) return undefined;
+    if (isNew(r)) {
+      const v = inserted[r - loaded.length].values;
+      return c in v ? v[c] : undefined;
+    }
+    const ch = edit.state.changes[r];
+    return ch && c in ch ? ch[c] : undefined;
+  };
+  const canEdit = (r: number, c: number) => !!edit?.columns[c] && !edit.state.deleted.includes(r);
+  const commit = (r: number, c: number, value: string | null) => {
+    if (!edit) return;
+    const s = edit.state;
+    if (isNew(r)) {
+      const k = r - loaded.length;
+      edit.set({ ...s, inserted: s.inserted.map((x, i) => (i === k ? { ...x, values: { ...x.values, [c]: value } } : x)) });
+      return;
+    }
+    // Setting a cell back to what was loaded drops the change.
+    const original = loaded[r][c];
+    const same = value === (original === null ? null : typeof original === "string" ? original : JSON.stringify(original));
+    const row = { ...(s.changes[r] ?? {}) };
+    if (same) delete row[c]; else row[c] = value;
+    const changes = { ...s.changes, [r]: row };
+    if (!Object.keys(row).length) delete changes[r];
+    edit.set({ ...s, changes });
+  };
+  const toggleDelete = (r: number) => {
+    if (!edit) return;
+    const s = edit.state;
+    if (isNew(r)) {
+      edit.set({ ...s, inserted: s.inserted.filter((_, i) => i !== r - loaded.length) });
+      return;
+    }
+    edit.set({ ...s, deleted: s.deleted.includes(r) ? s.deleted.filter((x) => x !== r) : [...s.deleted, r] });
+  };
+  const startEdit = (r: number, c: number) => {
+    if (!canEdit(r, c)) return;
+    const v = changed(r, c);
+    const base = v !== undefined ? v : isNew(r) ? "" : loaded[r][c] === null ? "" : display(loaded[r][c]);
+    setEditing({ row: r, col: c, text: base ?? "" });
+  };
   const showSnack = useApp((s) => s.showSnack);
   const [selected, setSelected] = useState<Selection>(null);
-  const initial = useMemo(() => columns.map((c, i) => autoWidth(c, rows, i)), [columns, rows]);
+  // From the loaded rows only: adding a new row must not reset widths or the selection.
+  const initial = useMemo(() => columns.map((c, i) => autoWidth(c, loaded, i)), [columns, loaded]);
   const [widths, setWidths] = useState(initial);
   // A new result starts with fresh widths and no selection.
   useEffect(() => {
@@ -99,6 +157,16 @@ export function ResultGrid({ columns, rows }: { columns: Column[]; rows: CellVal
       return;
     }
     if (!selected) return;
+    if (edit && e.key === "Enter" && selected.col !== null) {
+      e.preventDefault();
+      startEdit(selected.row, selected.col);
+      return;
+    }
+    if (edit && (e.key === "Delete" || e.key === "Backspace") && selected.col === null && edit.columns.some(Boolean)) {
+      e.preventDefault();
+      toggleDelete(selected.row);
+      return;
+    }
     const move: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
     const d = move[e.key];
     if (!d) return;
@@ -132,19 +200,40 @@ export function ResultGrid({ columns, rows }: { columns: Column[]; rows: CellVal
         <tbody>
           {top > 0 && <tr aria-hidden="true" style={{ height: top }} />}
           {items.map((item) => {
-            const row = rows[item.index];
-            const rowSelected = selected?.row === item.index && selected.col === null;
+            const r = item.index;
+            const row = rows[r];
+            const rowSelected = selected?.row === r && selected.col === null;
+            const deleted = !!edit?.state.deleted.includes(r);
             return (
-              <tr key={item.index} className={rowSelected ? "sel" : ""} aria-rowindex={item.index + 2} style={{ height: ROW_HEIGHT }}>
-                <td className="rn" onClick={() => setSelected({ row: item.index, col: null })}>{item.index + 1}</td>
-                {row.map((v, j) => {
-                  const text = display(v);
+              <tr key={r} className={[rowSelected ? "sel" : "", deleted ? "deleted" : "", isNew(r) ? "inserted" : ""].join(" ")}
+                aria-rowindex={r + 2} style={{ height: ROW_HEIGHT }}>
+                <td className="rn" onClick={() => setSelected({ row: r, col: null })}>{isNew(r) ? "+" : r + 1}</td>
+                {row.map((loadedValue, j) => {
+                  const pending = changed(r, j);
+                  const v: CellValue = pending !== undefined ? pending : loadedValue;
+                  const text = isNew(r) && pending === undefined ? "DEFAULT" : display(v);
                   const long = text.length > MAX_CELL_CHARS;
-                  const on = selected?.row === item.index && selected.col === j;
+                  const on = selected?.row === r && selected.col === j;
+                  if (editing && editing.row === r && editing.col === j) {
+                    const finish = (value: string | null) => { commit(r, j, value); setEditing(null); scroller.current?.focus(); };
+                    return (
+                      <td key={j} className="cell-edit">
+                        <input autoFocus value={editing.text} aria-label={columns[j].name} onFocus={(e) => e.target.select()}
+                          onChange={(e) => setEditing({ ...editing, text: e.target.value })}
+                          onBlur={() => finish(editing.text)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Enter") { e.preventDefault(); finish(editing.text); }
+                            else if (e.key === "Escape") { e.preventDefault(); setEditing(null); scroller.current?.focus(); }
+                            else if (e.key === "Backspace" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); finish(null); }
+                          }} />
+                      </td>
+                    );
+                  }
                   return (
-                    <td key={j} className={`${cellClass(v, columns[j]?.type ?? "")} ${on ? "cell-sel" : ""}`}
+                    <td key={j} className={`${v === null && !(isNew(r) && pending === undefined) ? "null" : cellClass(v, columns[j]?.type ?? "")} ${on ? "cell-sel" : ""} ${pending !== undefined ? "dirty" : ""} ${isNew(r) && pending === undefined ? "default" : ""}`}
                       aria-selected={on || rowSelected} title={long ? text.slice(0, 4000) : undefined}
-                      onClick={() => setSelected({ row: item.index, col: j })}>
+                      onClick={() => setSelected({ row: r, col: j })} onDoubleClick={() => startEdit(r, j)}>
                       {long ? `${text.slice(0, MAX_CELL_CHARS)}…` : text}
                     </td>
                   );

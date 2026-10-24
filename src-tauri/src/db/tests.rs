@@ -1113,6 +1113,348 @@ async fn estimates_plan_writes_without_running_them() {
         .unwrap();
 }
 
+mod grid_edit {
+    use super::*;
+    use crate::audit::AuditEvent;
+    use crate::db::edit::{Edit, EditBatch, Field};
+
+    fn f(column: i16, value: Option<&str>) -> Field {
+        Field {
+            column,
+            value: value.map(str::to_string),
+        }
+    }
+
+    async fn setup(rw: &Session) -> u32 {
+        for sql in [
+            "DROP SCHEMA IF EXISTS socviewer_edit CASCADE",
+            "CREATE SCHEMA socviewer_edit",
+            "CREATE TABLE socviewer_edit.t (id int PRIMARY KEY, note text, n int NOT NULL DEFAULT 5, \
+               made timestamptz DEFAULT now())",
+            "INSERT INTO socviewer_edit.t (id, note) VALUES (1, 'one'), (2, 'two'), (3, 'three')",
+            "CREATE VIEW socviewer_edit.v AS SELECT * FROM socviewer_edit.t",
+            "CREATE TABLE socviewer_edit.nokey (a int)",
+        ] {
+            rw.execute(sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+        match scalar(rw, "SELECT 'socviewer_edit.t'::regclass::oid").await {
+            Value::String(s) => s.parse().unwrap(),
+            Value::Number(n) => n.as_u64().unwrap() as u32,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn no_audit() -> impl Fn(AuditEvent) -> AppResult<()> + Sync {
+        |_| panic!("only production edits are audited")
+    }
+
+    #[tokio::test]
+    async fn applies_a_batch_atomically_with_conflict_checks() {
+        let _ddl = SCHEMA_DDL.lock().await;
+        let Some(rw) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let table = setup(&rw).await;
+        // The result columns know where they came from.
+        let r = rw
+            .execute("SELECT id, note, n + 1 AS calc FROM socviewer_edit.t ORDER BY id")
+            .await
+            .unwrap();
+        assert_eq!(
+            (r.columns[0].table_oid, r.columns[0].column_id),
+            (Some(table), Some(1))
+        );
+        assert_eq!(r.columns[2].table_oid, None);
+        let target = rw.edit_target(table).await.unwrap();
+        assert_eq!(
+            (target.primary_key.clone(), target.problem),
+            (vec![1], None)
+        );
+
+        let batch = EditBatch {
+            table,
+            expected: None,
+            returning: vec![1, 2, 3],
+            edits: vec![
+                Edit::Update {
+                    key: vec![f(1, Some("1"))],
+                    set: vec![f(2, Some("it's"))],
+                    original: vec![f(2, Some("one"))],
+                },
+                Edit::Delete {
+                    key: vec![f(1, Some("2"))],
+                },
+                Edit::Insert {
+                    values: vec![f(1, Some("4")), f(2, None)],
+                },
+            ],
+        };
+        let preview = rw.preview_edits(&batch).await.unwrap();
+        assert!(
+            preview[0].contains("'it''s'::pg_catalog.text"),
+            "{preview:?}"
+        );
+        let applied = rw.apply_edits(&batch, None, &no_audit()).await.unwrap();
+        assert_eq!(
+            applied.rows[0],
+            Some(vec![json!(1), json!("it's"), json!(5)])
+        );
+        assert_eq!(applied.rows[1], None);
+        assert_eq!(
+            applied.rows[2],
+            Some(vec![json!(4), Value::Null, json!(5)]),
+            "defaults come back"
+        );
+        assert_eq!(
+            scalar(
+                &rw,
+                "SELECT string_agg(id::text, ',' ORDER BY id) FROM socviewer_edit.t"
+            )
+            .await,
+            json!("1,3,4")
+        );
+
+        // A stale original value (someone changed the row since) rolls back the whole batch.
+        let stale = EditBatch {
+            table,
+            expected: None,
+            returning: vec![],
+            edits: vec![
+                Edit::Delete {
+                    key: vec![f(1, Some("3"))],
+                },
+                Edit::Update {
+                    key: vec![f(1, Some("1"))],
+                    set: vec![f(2, Some("x"))],
+                    original: vec![f(2, Some("one"))],
+                },
+            ],
+        };
+        let err = rw.apply_edits(&stale, None, &no_audit()).await.unwrap_err();
+        assert!(err.to_string().contains("nothing was applied"), "{err}");
+        assert_eq!(
+            scalar(&rw, "SELECT count(*) FROM socviewer_edit.t").await,
+            json!("3"),
+            "the delete was rolled back"
+        );
+        // A value that is not valid for the column is a database error; nothing changes.
+        let bad = EditBatch {
+            table,
+            expected: None,
+            returning: vec![],
+            edits: vec![Edit::Update {
+                key: vec![f(1, Some("1"))],
+                set: vec![f(3, Some("abc"))],
+                original: vec![],
+            }],
+        };
+        assert!(rw.apply_edits(&bad, None, &no_audit()).await.is_err());
+        // Not inside a transaction the user opened.
+        rw.execute("BEGIN").await.unwrap();
+        assert!(rw.apply_edits(&batch, None, &no_audit()).await.is_err());
+        assert_eq!(
+            scalar(&rw, "SELECT 1").await,
+            json!(1),
+            "the user's transaction is still open and usable"
+        );
+        rw.execute("ROLLBACK").await.unwrap();
+        // Views and tables without a primary key are not editable.
+        for name in ["v", "nokey"] {
+            let oid = match scalar(
+                &rw,
+                &format!("SELECT 'socviewer_edit.{name}'::regclass::oid"),
+            )
+            .await
+            {
+                Value::String(s) => s.parse::<u32>().unwrap(),
+                Value::Number(n) => n.as_u64().unwrap() as u32,
+                other => panic!("{other:?}"),
+            };
+            assert!(
+                rw.edit_target(oid).await.unwrap().problem.is_some(),
+                "{name}"
+            );
+        }
+        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn review_findings_hold() {
+        let _ddl = SCHEMA_DDL.lock().await;
+        let Some(rw) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let table = setup(&rw).await;
+        for sql in [
+            "CREATE TABLE socviewer_edit.k (code varchar(3) PRIMARY KEY, doc jsonb, flags bit(3))",
+            "INSERT INTO socviewer_edit.k VALUES ('abc', '{\"a\": 1}', B'101')",
+            "CREATE TABLE socviewer_edit.kid () INHERITS (socviewer_edit.t)",
+            "INSERT INTO socviewer_edit.kid (id, note) VALUES (77, 'child')",
+        ] {
+            rw.execute(sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+        let k = match scalar(&rw, "SELECT 'socviewer_edit.k'::regclass::oid").await {
+            Value::String(s) => s.parse::<u32>().unwrap(),
+            Value::Number(n) => n.as_u64().unwrap() as u32,
+            other => panic!("{other:?}"),
+        };
+        let one = |edit: Edit| EditBatch {
+            table: k,
+            expected: None,
+            returning: vec![],
+            edits: vec![edit],
+        };
+        // Too long for varchar(3): an error, not a silent truncation.
+        let long = one(Edit::Update {
+            key: vec![f(1, Some("abc"))],
+            set: vec![f(1, Some("abcdef"))],
+            original: vec![f(1, Some("abc"))],
+        });
+        let err = rw.apply_edits(&long, None, &no_audit()).await.unwrap_err();
+        assert!(err.to_string().contains("too long"), "{err}");
+        // A key longer than the column no longer matches the stored key by truncation.
+        let loose = one(Edit::Delete {
+            key: vec![f(1, Some("abcZZZ"))],
+        });
+        assert!(rw.apply_edits(&loose, None, &no_audit()).await.is_err());
+        // bit(3) is written whole, not cut to one bit.
+        let bits = one(Edit::Update {
+            key: vec![f(1, Some("abc"))],
+            set: vec![f(3, Some("011"))],
+            original: vec![],
+        });
+        rw.apply_edits(&bits, None, &no_audit()).await.unwrap();
+        assert_eq!(
+            scalar(&rw, "SELECT flags::text FROM socviewer_edit.k").await,
+            json!("011")
+        );
+        // jsonb is compared as text: a concurrent change is caught.
+        rw.execute("UPDATE socviewer_edit.k SET doc = '{\"a\": 2}'")
+            .await
+            .unwrap();
+        let stale = one(Edit::Update {
+            key: vec![f(1, Some("abc"))],
+            set: vec![f(2, Some("{}"))],
+            original: vec![f(2, Some("{\"a\": 1}"))],
+        });
+        assert!(rw.apply_edits(&stale, None, &no_audit()).await.is_err());
+        let fresh = one(Edit::Update {
+            key: vec![f(1, Some("abc"))],
+            set: vec![f(2, Some("{}"))],
+            original: vec![f(2, Some("{\"a\": 2}"))],
+        });
+        rw.apply_edits(&fresh, None, &no_audit()).await.unwrap();
+        // ONLY: a child row with a key the parent does not have is never touched through the parent.
+        let child = EditBatch {
+            table,
+            expected: None,
+            returning: vec![],
+            edits: vec![Edit::Delete {
+                key: vec![f(1, Some("77"))],
+            }],
+        };
+        assert!(rw.apply_edits(&child, None, &no_audit()).await.is_err());
+        assert_eq!(
+            scalar(&rw, "SELECT count(*) FROM socviewer_edit.kid").await,
+            json!("1")
+        );
+        // What runs must be what was reviewed.
+        let mut reviewed = one(Edit::Delete {
+            key: vec![f(1, Some("abc"))],
+        });
+        reviewed.expected = Some(vec!["DELETE FROM somewhere_else".into()]);
+        let err = rw
+            .apply_edits(&reviewed, None, &no_audit())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("review them again"), "{err}");
+        assert_eq!(
+            scalar(&rw, "SELECT count(*) FROM socviewer_edit.k").await,
+            json!("1")
+        );
+        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn production_needs_an_unlock_the_name_and_an_audit() {
+        let _ddl = SCHEMA_DDL.lock().await;
+        let Some(rw) = open(Environment::Dev, false).await else {
+            return;
+        };
+        let Some(prod) = open(Environment::Prod, false).await else {
+            return;
+        };
+        let table = setup(&rw).await;
+        let db = target().unwrap().0.database;
+        let batch = EditBatch {
+            table,
+            expected: None,
+            returning: vec![],
+            edits: vec![Edit::Update {
+                key: vec![f(1, Some("1"))],
+                set: vec![f(2, Some("prod"))],
+                original: vec![f(2, Some("one"))],
+            }],
+        };
+        let events = std::sync::Mutex::new(Vec::new());
+        let audit = |e: AuditEvent| {
+            events.lock().unwrap().push(e);
+            Ok(())
+        };
+        // Locked: refused, even with the name.
+        assert!(matches!(
+            prod.apply_edits(&batch, Some(&db), &audit).await,
+            Err(AppError::ReadOnly(_))
+        ));
+        prod.start_unlock(Duration::from_secs(60));
+        assert!(matches!(
+            prod.apply_edits(&batch, Some("wrong"), &audit).await,
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        // The audit log is written first: if it fails, nothing runs.
+        let failing = |_: AuditEvent| Err(AppError::Audit("disk full".into()));
+        assert!(prod.apply_edits(&batch, Some(&db), &failing).await.is_err());
+        assert_eq!(
+            scalar(&rw, "SELECT note FROM socviewer_edit.t WHERE id = 1").await,
+            json!("one")
+        );
+        prod.apply_edits(&batch, Some(&db), &audit).await.unwrap();
+        assert_eq!(
+            scalar(&rw, "SELECT note FROM socviewer_edit.t WHERE id = 1").await,
+            json!("prod")
+        );
+        let kinds: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| match e {
+                AuditEvent::Write { .. } => "write",
+                AuditEvent::WriteResult { .. } => "result",
+                _ => "other",
+            })
+            .collect();
+        // Refused attempts never reach this log; the applied one is a write followed by its result.
+        assert_eq!(kinds, ["write", "result"]);
+        // The session is read-only again for ordinary statements.
+        assert!(prod.execute("SELECT 1").await.is_ok());
+        assert_eq!(
+            scalar(&prod, "SHOW transaction_read_only").await,
+            json!("on")
+        );
+        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {

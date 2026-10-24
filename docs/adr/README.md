@@ -29,3 +29,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0023 | [Komut paleti (⌘K)](0023-komut-paleti.md)                                                  | Kabul edildi  | 2026-10-24 |
 | 0024 | [Yazma onayında tahmini etkilenecek satır sayısı](0024-tahmini-etkilenecek-satir.md)          | Kabul edildi  | 2026-10-24 |
 | 0025 | [Sonuç setini dışa aktarma (export)](0025-sonuc-export.md)                                   | Kabul edildi  | 2026-10-24 |
+| 0026 | [Sonuç grid'inde düzenleme](0026-grid-duzenleme.md)                                      | Kabul edildi  | 2026-10-24 |

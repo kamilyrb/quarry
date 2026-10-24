@@ -69,6 +69,9 @@ export const UNLOCK_MINUTES = [5, 10, 30] as const;
 export interface Column {
   name: string;
   type: string;
+  /** Source table and column number for plain table columns (protocol row description); null otherwise. */
+  tableOid?: number | null;
+  columnId?: number | null;
 }
 
 /** int8, numeric and money arrive as strings; unsupported types as "<typename>". */
@@ -122,6 +125,46 @@ export interface ColumnInfo {
   foreignKey: boolean;
   default: string | null;
   comment: string | null;
+}
+
+// Mirrors src-tauri/src/db/edit.rs (ADR-0026).
+export interface EditTarget {
+  oid: number;
+  schema: string;
+  name: string;
+  primaryKey: number[];
+  columns: {
+    id: number; name: string; type: string; notNull: boolean; hasDefault: boolean; identityAlways: boolean; generated: boolean; exact: boolean;
+    /** How an update checks the loaded value: "exact", "text", or null (no conflict check for this type). */
+    comparable: "exact" | "text" | null;
+  }[];
+  /** "not-a-table" | "no-primary-key" | "key-type", or null when editable. */
+  problem: string | null;
+}
+
+/** A cell by column number, as PostgreSQL text input (null = NULL). */
+export interface Field {
+  column: number;
+  value: string | null;
+}
+
+export type Edit =
+  | { op: "update"; key: Field[]; set: Field[]; original: Field[] }
+  | { op: "delete"; key: Field[] }
+  | { op: "insert"; values: Field[] };
+
+export interface EditBatch {
+  table: number;
+  edits: Edit[];
+  /** Column numbers to send back for updated and inserted rows. */
+  returning: number[];
+  /** The previewed statements; if what would run differs, nothing runs. */
+  expected?: string[];
+}
+
+export interface ApplyResult {
+  rows: (CellValue[] | null)[];
+  statements: string[];
 }
 
 // Mirrors src-tauri/src/db/estimate.rs (ADR-0024).
@@ -408,6 +451,11 @@ export interface Api {
   unlockWrites(connectionId: string, minutes: number, reason: string, confirmation: string): Promise<SessionInfo>;
   lockWrites(connectionId: string): Promise<SessionInfo>;
   cancelQuery(connectionId: string): Promise<void>;
+  editTarget(connectionId: string, table: number): Promise<EditTarget>;
+  /** The statements an edit batch would run, with literals; runs nothing. */
+  previewEdits(connectionId: string, batch: EditBatch): Promise<string[]>;
+  /** One transaction; production only while unlocked, with `confirmation` = database name. */
+  applyEdits(connectionId: string, batch: EditBatch, confirmation?: string): Promise<ApplyResult>;
   /** Plans (never runs) one INSERT / UPDATE / DELETE / MERGE and returns the planner's row estimate. */
   estimateRows(connectionId: string, sql: string): Promise<Estimate>;
   classifySql(sql: string): Promise<Statement[]>;
