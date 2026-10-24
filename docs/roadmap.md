@@ -26,16 +26,15 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **Sorgu geçmişi + audit görüntüleyici** (ADR-0018): `history.db` (SQLite, 0600), backend her `execute_query`'yi
   kaydeder; staging/prod ve hassas statement'lar maskeli (`$n`, yorumsuz; maskelenemezse metin saklanmaz), art arda
   aynı sorgu katlanır, 10.000 kayıt sınırı. History paneli: arama, "bu bağlantı" filtresi, yeni konsolda açma,
-  temizleme; Audit görünümü `audit.log`'u salt okunur listeler.
+  temizleme; Audit görünümü `audit.log`'u salt okunur listeler. Native uygulamada gerçek PostgreSQL ile denendi
+  (prod kaydı maskeli, `history.db` 0600).
 - Testler: **92 Rust** (34'ü gerçek PostgreSQL ister, yoksa atlanır) + **44 frontend**. Tüm ADR'ler kabul edildi
   (0001–0018). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Geçmiş özelliği native uygulamada gerçek PostgreSQL ile denenmedi (sadece birim testleri + tarayıcıda mock):
-   `npm run tauri dev` ile prod/dev sorgusu çalıştırıp History'yi ve `history.db` iznini kontrol et.
-2. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
-3. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
-4. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+1. Şema ağacında arama ve sanallaştırma; tablo yapısı / DDL görünümü (Faz 2).
+2. Kayıtlı / parametreli sorgular (aynı `history.db`, "Saved" rail'i).
+3. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
 **Çalışma notları (yeni oturum için):**
