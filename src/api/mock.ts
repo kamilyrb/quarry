@@ -397,6 +397,13 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
 
     async cancelQuery() {},
+    async estimateRows(connectionId, sql) {
+      if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });
+      const [stmt] = mockClassify(sql);
+      if (!stmt || stmt.kind !== "write" || !/^\s*(update|delete|insert|merge|with)\b/i.test(sql)) return { rows: null, reason: "not-a-dml", detail: null };
+      const total = /\busers\b/i.test(sql) ? 2500 : /\borders\b/i.test(sql) ? 184_000 : 25;
+      return { rows: /\bwhere\b/i.test(sql) ? Math.max(1, Math.round(total / 1000)) : total, reason: null, detail: null };
+    },
     async classifySql(sql) {
       return mockClassify(sql);
     },

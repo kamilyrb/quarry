@@ -39,6 +39,7 @@ pub fn run() {
             commands::disconnect,
             commands::execute_query,
             commands::cancel_query,
+            commands::estimate_rows,
             commands::unlock_writes,
             commands::lock_writes,
             commands::list_schema,

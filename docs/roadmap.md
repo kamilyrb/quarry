@@ -45,8 +45,10 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   NULL; sonuç yeni konsola metin olarak konur, çalışmaz.
 - **Komut paleti** (ADR-0023): ⌘K / üst arama kutusu; eylemler, bağlantılar, yüklü şemaların tabloları ve
   diyagramları, Health, kayıtlı sorgular. Hiçbir giriş SQL çalıştırmaz; ortam etiketi her girişte.
-- Testler: **99 Rust** (37'si gerçek PostgreSQL ister, yoksa atlanır) + **72 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0023). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Tahmini etkilenecek satır** (ADR-0024): yazma onay dialogunda `EXPLAIN` (ANALYZE yok) tahmini; kullanıcının
+  oturumunda ayrı bir READ ONLY + ROLLBACK transaction'ında, açık kullanıcı transaction'ı varsa yapılmaz.
+- Testler: **102 Rust** (38'i gerçek PostgreSQL ister, yoksa atlanır) + **72 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0024). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular ve komut paleti native uygulamada denenmedi (Health
@@ -97,7 +99,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | SSH tüneli, SSL | 🟡 | `russh` |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |
-| Tahmini etkilenecek satır sayısı | 🟡 | EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
+| Tahmini etkilenecek satır sayısı ✅ | 🟡 | ADR-0024; EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
 | Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
 | Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
 

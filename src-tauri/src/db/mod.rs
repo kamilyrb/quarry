@@ -13,6 +13,7 @@
 //! If the transaction state is ever unknown (a failed `ROLLBACK`), the session is closed instead of
 //! running the next statement in it.
 
+pub mod estimate;
 pub mod graph;
 pub mod health;
 pub mod metadata;
@@ -39,6 +40,7 @@ use crate::audit::{AuditEvent, WriteOutcome};
 use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
+pub use estimate::Estimate;
 pub use graph::SchemaGraph;
 pub use health::Health;
 pub use metadata::{ColumnInfo, SchemaTree};

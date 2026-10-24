@@ -982,6 +982,138 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
 }
 
 #[tokio::test]
+async fn estimates_plan_writes_without_running_them() {
+    let _ddl = SCHEMA_DDL.lock().await;
+    let Some(rw) = open(Environment::Dev, false).await else {
+        return;
+    };
+    let Some(ro) = open(Environment::Prod, false).await else {
+        return;
+    };
+    for sql in [
+        "DROP SCHEMA IF EXISTS socviewer_est CASCADE",
+        "CREATE SCHEMA socviewer_est",
+        "CREATE TABLE socviewer_est.t (id int PRIMARY KEY, a int)",
+        "CREATE SEQUENCE socviewer_est.s",
+        "INSERT INTO socviewer_est.t SELECT g, 0 FROM generate_series(1, 5000) g",
+        "ANALYZE socviewer_est.t",
+    ] {
+        rw.execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let rows = |e: estimate::Estimate| {
+        e.rows
+            .unwrap_or_else(|| panic!("{:?} {:?}", e.reason, e.detail))
+    };
+    // Both session kinds; the read-only (production) one too, where the write itself would be blocked.
+    for s in [&rw, &ro] {
+        let all = rows(
+            s.estimate_rows("DELETE FROM socviewer_est.t")
+                .await
+                .unwrap(),
+        );
+        assert!((4000.0..=6000.0).contains(&all), "{all}");
+        let few = rows(
+            s.estimate_rows("UPDATE socviewer_est.t SET a = 1 WHERE id < 10")
+                .await
+                .unwrap(),
+        );
+        assert!(few < 100.0, "{few}");
+    }
+    // A subquery's InitPlan is not the rows being deleted.
+    let most = rows(
+        ro.estimate_rows(
+            "DELETE FROM socviewer_est.t WHERE id > (SELECT min(id) FROM socviewer_est.t)",
+        )
+        .await
+        .unwrap(),
+    );
+    assert!(most > 100.0, "{most}");
+    // Planned, never executed: the volatile nextval() did not run and nothing changed.
+    ro.estimate_rows("UPDATE socviewer_est.t SET a = nextval('socviewer_est.s')")
+        .await
+        .unwrap();
+    assert_eq!(
+        scalar(&rw, "SELECT count(*) FROM socviewer_est.t WHERE a <> 0").await,
+        json!("0")
+    );
+    assert_eq!(
+        scalar(&rw, "SELECT last_value FROM socviewer_est.s").await,
+        json!("1")
+    );
+    assert_eq!(
+        scalar(&rw, "SELECT is_called FROM socviewer_est.s").await,
+        json!(false)
+    );
+    // Mislabelled STABLE user code runs while planning; a lock it takes is released and reported.
+    rw.execute(
+        "CREATE FUNCTION socviewer_est.stab() RETURNS int STABLE LANGUAGE plpgsql \
+         AS $$ BEGIN PERFORM pg_advisory_lock(4545); RETURN 10; END $$",
+    )
+    .await
+    .unwrap();
+    let locked = ro
+        .estimate_rows("DELETE FROM socviewer_est.t WHERE id < socviewer_est.stab()")
+        .await;
+    assert!(
+        matches!(locked, Err(AppError::UnsafeSession(_))),
+        "{locked:?}"
+    );
+    let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4545";
+    assert_eq!(scalar(&rw, held).await, json!("0"));
+    // Nothing to estimate for other statements.
+    for sql in [
+        "SELECT 1",
+        "TRUNCATE socviewer_est.t",
+        "CREATE TABLE x (a int)",
+    ] {
+        assert_eq!(
+            rw.estimate_rows(sql).await.unwrap().reason,
+            Some("not-a-dml"),
+            "{sql}"
+        );
+    }
+    // Inside the user's own transaction: no estimate, and their transaction stays open.
+    rw.execute("BEGIN").await.unwrap();
+    rw.execute("INSERT INTO socviewer_est.t VALUES (-1, 0)")
+        .await
+        .unwrap();
+    assert_eq!(
+        rw.estimate_rows("DELETE FROM socviewer_est.t")
+            .await
+            .unwrap()
+            .reason,
+        Some("open-transaction")
+    );
+    assert_eq!(
+        scalar(&rw, "SELECT count(*) FROM socviewer_est.t WHERE id = -1").await,
+        json!("1")
+    );
+    rw.execute("ROLLBACK").await.unwrap();
+    // A lock held elsewhere: the estimate gives up quickly instead of waiting.
+    let Some(locker) = open(Environment::Dev, false).await else {
+        return;
+    };
+    locker.execute("BEGIN").await.unwrap();
+    locker
+        .execute("LOCK TABLE socviewer_est.t IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let blocked = ro
+        .estimate_rows("DELETE FROM socviewer_est.t")
+        .await
+        .unwrap();
+    assert_eq!(blocked.reason, Some("unavailable"), "{:?}", blocked.detail);
+    locker.execute("ROLLBACK").await.unwrap();
+    // The session is still usable afterwards.
+    assert_eq!(scalar(&ro, "SELECT 1").await, json!(1));
+    rw.execute("DROP SCHEMA socviewer_est CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn catalog_queries_need_an_open_session() {
     let Some(s) = open(Environment::Prod, false).await else {
         return;

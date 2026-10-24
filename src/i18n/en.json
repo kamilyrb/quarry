@@ -403,5 +403,10 @@
   "palette.kind.table": "structure",
   "palette.kind.schema": "diagram",
   "palette.kind.saved": "saved",
-  "palette.kind.health": "health"
+  "palette.kind.health": "health",
+  "estimate.loading": "Estimating how many rows this statement matches…",
+  "estimate.rows": "Planner estimate: about {count} row(s) matched by this statement.",
+  "estimate.note": "Not an exact count, and rows changed by ON DELETE / ON UPDATE CASCADE, triggers or rules are not included. The statement was not run.",
+  "estimate.openTransaction": "No row estimate: a transaction is open in this session.",
+  "estimate.unavailable": "No row estimate available."
 }

@@ -124,6 +124,15 @@ export interface ColumnInfo {
   comment: string | null;
 }
 
+// Mirrors src-tauri/src/db/estimate.rs (ADR-0024).
+export interface Estimate {
+  /** Planner estimate of the rows a write would touch; null with a reason when there is none. */
+  rows: number | null;
+  reason: "not-a-dml" | "open-transaction" | "unavailable" | null;
+  /** The server's message for "unavailable". */
+  detail: string | null;
+}
+
 // Mirrors src-tauri/src/db/structure.rs (ADR-0019).
 export interface ColumnDetail extends ColumnInfo {
   identity: "always" | "by-default" | null;
@@ -399,6 +408,8 @@ export interface Api {
   unlockWrites(connectionId: string, minutes: number, reason: string, confirmation: string): Promise<SessionInfo>;
   lockWrites(connectionId: string): Promise<SessionInfo>;
   cancelQuery(connectionId: string): Promise<void>;
+  /** Plans (never runs) one INSERT / UPDATE / DELETE / MERGE and returns the planner's row estimate. */
+  estimateRows(connectionId: string, sql: string): Promise<Estimate>;
   classifySql(sql: string): Promise<Statement[]>;
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;

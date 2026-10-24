@@ -8,8 +8,8 @@ use tauri::State;
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{self, Statement};
 use crate::db::{
-    ColumnInfo, ExecOptions, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree,
-    Session, SessionInfo, Sessions,
+    ColumnInfo, Estimate, ExecOptions, Health, QueryResult, RelationDetails, SchemaGraph,
+    SchemaTree, Session, SessionInfo, Sessions,
 };
 use crate::domain::{Connection, Group, Workspace};
 use crate::error::{AppError, AppResult};
@@ -302,6 +302,21 @@ pub fn read_audit_log(
     limit: Option<u32>,
 ) -> AppResult<Vec<serde_json::Value>> {
     audit.recent(limit.unwrap_or(500).clamp(1, 5_000) as usize)
+}
+
+/// Planner estimate of the rows a write would touch, for its confirmation (ADR-0024). Plans the
+/// statement in a rolled-back read-only transaction; never executes it.
+#[tauri::command]
+pub async fn estimate_rows(
+    sessions: State<'_, Sessions>,
+    connection_id: String,
+    sql: String,
+) -> AppResult<Estimate> {
+    sessions
+        .get(&connection_id)
+        .await?
+        .estimate_rows(&sql)
+        .await
 }
 
 /// Temporarily allows writes on a production session (ADR-0016). `confirmation` must be the database

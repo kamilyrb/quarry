@@ -19,6 +19,7 @@ export const tauriApi: Api = {
     invoke("unlock_writes", { connectionId, minutes, reason, confirmation }),
   lockWrites: (connectionId) => invoke("lock_writes", { connectionId }),
   cancelQuery: (connectionId) => invoke("cancel_query", { connectionId }),
+  estimateRows: (connectionId, sql) => invoke("estimate_rows", { connectionId, sql }),
   classifySql: (sql) => invoke("classify_sql", { sql }),
   listSchema: (connectionId) => invoke("list_schema", { connectionId }),
   listColumns: (connectionId, relation) => invoke("list_columns", { connectionId, relation }),

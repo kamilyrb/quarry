@@ -1,7 +1,7 @@
 // SQL console (ADR-0013). Runs exactly one statement (the one under the cursor, or the selection).
 // The backend enforces every safety rule; this view blocks early, asks for confirmations and explains.
-import { useRef, useState } from "react";
-import { api, ROW_LIMITS, type ApiError, type Connection, type SessionInfo, type Statement } from "../../api";
+import { useEffect, useRef, useState } from "react";
+import { api, ROW_LIMITS, type ApiError, type Connection, type Estimate, type SessionInfo, type Statement } from "../../api";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
@@ -316,6 +316,7 @@ function RiskConfirm({ connection, statement, text, reasons, prodWrite, onCancel
       <p><span className="env-tag" style={{ color, borderColor: color }}>{t(`env.${connection.env}` as MessageKey)}</span>{" "}
         {connection.name} · {connection.database} · <code>{statement.kind}</code></p>
       <pre>{text}</pre>
+      {statement.kind === "write" && <RowEstimate connection={connection} text={text} />}
       {reasons.map((r) => <div key={r} className="note-box warn"><Icon name="error" /><div>{t(REASON_KEYS[r])}</div></div>)}
       {prodWrite && <>
         <div className="note-box"><Icon name="receipt_long" /><div>{t("risk.prodAudit")}</div></div>
@@ -325,5 +326,34 @@ function RiskConfirm({ connection, statement, text, reasons, prodWrite, onCancel
         </div>
       </>}
     </Dialog>
+  );
+}
+
+/** Above this, the estimate is shown as a warning. */
+const MANY_ROWS = 1000;
+
+/**
+ * The planner's estimate of the rows the write would touch (ADR-0024). Planned in a rolled-back
+ * read-only transaction, never executed; shown as an estimate, never as a count.
+ */
+function RowEstimate({ connection, text }: { connection: Connection; text: string }) {
+  const [estimate, setEstimate] = useState<Estimate | "loading" | null>("loading");
+  useEffect(() => {
+    let live = true;
+    // The first statement of a console may come before the session exists; running it would connect too.
+    useApp.getState().withSession(connection.id, () => api.estimateRows(connection.id, text))
+      .then((e) => live && setEstimate(e), () => live && setEstimate(null));
+    return () => { live = false; };
+  }, [connection.id, text]);
+  if (estimate === null || (estimate !== "loading" && estimate.reason === "not-a-dml")) return null;
+  if (estimate === "loading") return <div className="note-box"><Icon name="progress_activity" /><div>{t("estimate.loading")}</div></div>;
+  if (estimate.rows === null) {
+    return <div className="note-box"><Icon name="help" /><div>{t(estimate.reason === "open-transaction" ? "estimate.openTransaction" : "estimate.unavailable")}
+      {estimate.detail && <span className="muted"> ({estimate.detail})</span>}</div></div>;
+  }
+  const rows = Math.round(estimate.rows);
+  return (
+    <div className={`note-box ${rows >= MANY_ROWS ? "warn" : ""}`}><Icon name="functions" />
+      <div><b>{t("estimate.rows", { count: rows.toLocaleString("en-US") })}</b> {t("estimate.note")}</div></div>
   );
 }
