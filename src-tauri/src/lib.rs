@@ -15,7 +15,9 @@ pub fn run() {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
             app.manage(db::Sessions::default());
-            app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::Keychain));
+            app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::CachedSecrets::new(
+                secrets::Keychain,
+            )));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

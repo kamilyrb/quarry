@@ -89,6 +89,11 @@ async fn save_connection(
 
 type Secrets = Box<dyn SecretStore>;
 
+/// `invalid_password` (28P01) and `invalid_authorization_specification` (28000).
+fn is_auth_failure(e: &AppError) -> bool {
+    matches!(e, AppError::Db { sqlstate: Some(code), .. } if code.starts_with("28"))
+}
+
 /// Stores (or with `None`, removes) the connection's password in the OS keychain.
 #[tauri::command]
 pub fn set_password(
@@ -115,7 +120,16 @@ pub async fn connect(
     let generation = sessions.generation(&connection_id).await;
     let conn = store.connection(&connection_id)?;
     let password = secrets.get(&connection_id)?;
-    let session = Session::connect(&conn, password.as_deref()).await?;
+    let session = match Session::connect(&conn, password.as_deref()).await {
+        Ok(s) => s,
+        Err(e) => {
+            // Rejected credentials: the cached copy may be stale (changed in Keychain Access, rotated).
+            if is_auth_failure(&e) {
+                secrets.forget(&connection_id);
+            }
+            return Err(e);
+        }
+    };
     let info = session.info(&connection_id);
     sessions.insert(connection_id, generation, session).await?;
     Ok(info)

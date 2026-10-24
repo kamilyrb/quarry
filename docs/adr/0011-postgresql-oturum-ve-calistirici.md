@@ -71,6 +71,16 @@ bekleyen bir statement disconnect'ten sonra çalışabiliyordu. Aşağıdaki kar
 9. **Şifreler OS keychain'de** (`keyring` v4, varsayılan `v1` özelliği: macOS Keychain, Windows Credential Manager,
    Linux Secret Service/zbus). Servis adı `dev.socviewer.connection`, hesap = bağlantı id'si. Workspace JSON'ında
    şifre yok. `set_password` sadece var olan bağlantılar için çalışır.
+   **Güncelleme (2026-10-24):** Keychain'den okunan şifreler uygulama açık kaldığı sürece **bellekte** önbelleğe alınır
+   (`CachedSecrets`); diske yazılmaz, şifre değişince/silinince güncellenir, reddedilen okuma önbelleğe alınmaz. Sebep:
+   macOS "Her Zaman İzin Ver"i kod imzasına bağlar; her bağlantı açılışında yeniden okumak, imza değiştikçe (her dev
+   derlemesi) tekrar tekrar izin sordurur. Artık her uygulama açılışında en fazla bir kez sorar. Dev derlemelerinde
+   her yeniden derlemede bir kez sorması imzadan kaynaklanır; imzalı release sürümünde olmaz.
+   Kurallar (db-safety-reviewer): okuma sırasında araya giren bir `set`/`delete` (ör. izin penceresi açıkken bağlantı
+   yeni hosta taşındı) eski değeri önbelleğe geri yazamaz (bağlantı başına sürüm sayacı); sunucu şifreyi reddedince
+   (SQLSTATE 28xxx) önbellek o bağlantı için boşaltılır. Şifreler uygulama boyunca bellekte düz metin durur ve silinince
+   sıfırlanmaz; masaüstü uygulamanın tehdit modelinde kabul edildi. İleride bağlantı silme komutu `secrets.delete`
+   çağırmalı.
 10. **Sonuç formatı:** Her hücre JSON değeri. JS'te kesinliği kaybolacak tipler (`int8`, `numeric`, `money`) string.
     Çözücüsü olmayan tipler `<typename>` olarak gösterilir. En fazla 1000 satır (`truncated: true`); sayfalama
     sonuç grid'i ile gelecek.

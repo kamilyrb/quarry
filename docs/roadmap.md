@@ -29,7 +29,7 @@ JSON kalıcılığı (Rust), bağlantı grupları ile gezgin (Groups/Environment
 - **Sonuç grid'i iyileştirmeleri** (ADR-0015): sorgu başına satır limiti (100 / 1.000 / 10.000 / 100.000),
   kesilen okumalarda "daha yüksek limitle yeniden çalıştır" (yazmalarda yok), sabit ve sürüklenebilir kolon genişlikleri,
   hücre / satır seçimi, ⌘C ile kopyalama (satır TSV).
-- Testler: 60 Rust (28'i gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
+- Testler: 65 Rust (28'i gerçek PostgreSQL ister: `SOCVIEWER_TEST_PG=postgres://user:pw@localhost:port/db`,
   yoksa atlanır) + 37 frontend.
 
 **Sıradaki (Faz 1 devamı), önerilen sıra:**
