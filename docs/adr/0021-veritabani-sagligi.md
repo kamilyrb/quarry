@@ -39,12 +39,18 @@ göstergeler / `pg_stat_statements` Faz 4'te kaldı. Sebep: wraparound ve bakım
 4. **Eşikler** (`src/features/health/assess.ts`, testli): wraparound, 2^31 sınırının %50'si sarı, %75'i kırmızı;
    `autovacuum_freeze_max_age`'i geçmek bilgi (dondurma zamanı gelmiş, normal). Ölü satır: en az 1000 ve oran ≥ %50
    kırmızı; oran ≥ %20 ya da tetik noktasının 2 katı sarı (autovacuum yetişemiyor). Hiç analyze edilmemiş dolu
-   tablo ve tetik noktasının 2 katı değişmiş tablo sarı ("stale statistics"). Tabloda autovacuum kapalıysa sarı,
+   tablo ve tetik noktasının 2 katı değişmiş tablo sarı ("stale statistics"). Birkaç satırlık tablolar autoanalyze
+   tetik noktasına (varsayılan 50 değişiklik) hiç ulaşmaz; "hiç analyze edilmemiş" sadece tetik noktasını (ve en az
+   1000 satırı) geçmiş tablolarda uyarır (ilk native denemede 504 tablolu bir veritabanında 6 yanlış alarm çıktı). Tabloda autovacuum kapalıysa sarı,
    sunucuda kapalıysa kırmızı. Bir saatten eski açık transaction kırmızı, idle in transaction ya da 10 dk'dan eski
    sarı; pasif slot ve prepared transaction sarı. Geride tutanlar ayrıca XID yaşıyla da derecelendirilir (hangisi
    kötüyse): başlangıç zamanı olmayan, takılmış bir slot da wraparound sınırına yaklaşınca kırmızı olur.
 5. **Arayüz:** Sol çubuktaki **Insights** tüm bağlantıları listeler; biri bağlantı başına bir **Health** sekmesi
-   açar. Üstte özet kartları, sonra çalışan vacuum'lar, vacuum'u geride tutanlar ve tablo bakım listesi (varsayılan
+   açar. Sayfanın ilk sorusu "bir sorun var mı?": en üstte en kötüden başlayarak **bulgular listesi** (veritabanı,
+   vacuum'u geride tutanlar, tablolar; sorun yoksa tek satır). Altında sade bir **özellik tablosu** (XID / multixact
+   yaşı, autovacuum, tablo sayısı, istatistik başlangıcı; durum sadece küçük bir nokta). İlk sürümdeki renkli kenarlı
+   büyük rakam kartları Kamil'in geri bildirimiyle kaldırıldı (hazır şablon görüntüsü, uygulamanın yoğun araç diline
+   uymuyor). Sonra çalışan vacuum'lar, vacuum'u geride tutanlar ve tablo bakım listesi (varsayılan
    "Needs attention" filtresi, sıralanabilir, en fazla 300 satır çizilir; çift tık yapı sekmesini açar).
    Buradan hiçbir komut (VACUUM, cancel, kill) çalışmaz. Otomatik yenileme **asla bağlantı açmaz**: oturum yoksa
    bekler (bağlantıyı kullanıcı açar). Bir bağlantı düzenlenince ona ait tüm önbellekler (şema, yapı, diyagram,

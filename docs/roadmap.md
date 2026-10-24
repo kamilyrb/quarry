@@ -124,6 +124,7 @@ veri ekranda söylenir; her metrikte yeşil / sarı / kırmızı eşik.
 | Replication gecikmesi, WAL tutan pasif slot'lar | 🟡 | `pg_stat_replication`, `pg_replication_slots`; replica'da farklı görünümler |
 | Genel göstergeler: cache hit, temp dosya, deadlock, istatistik sıfırlanma zamanı | 🟢 | `pg_stat_database` |
 | En yavaş / en sık sorgular | 🟡 | `pg_stat_statements` eklentisi kurulu olmalı |
+| **Tablo bazlı sağlık**: yapı sekmesinde "Health" bölümü (vacuum / analyze geçmişi, ölü satır ve tetik noktası, tabloya özel autovacuum ayarları, seq / index scan ve HOT update oranı, index kullanımı, tahmini bloat); Health listesinden çift tıkla açılır | 🟡 | `pg_stat_user_tables`, `pg_stat_user_indexes`, `reloptions` |
 | Bloat tahmini | 🟡 | İstatistik tabanlı tahmin; kesin ölçüm (`pgstattuple`) tabloyu tarar, prod'da yok |
 | Plan karşılaştırma (çalıştırmalar / ortamlar arası) | 🔴 | |
 

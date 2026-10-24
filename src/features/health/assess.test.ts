@@ -37,6 +37,8 @@ describe("health assessment", () => {
 
   it("notices missing and stale statistics and disabled autovacuum", () => {
     expect(keys(table({ lastAutoanalyze: null }))).toEqual(["warn:neverAnalyzed"]);
+    // A handful of rows never triggers autoanalyze; that is not a problem.
+    expect(keys(table({ lastAutoanalyze: null, liveRows: 12, deadRows: 7, modifiedSinceAnalyze: 12, analyzeThreshold: 51 }))).toEqual([]);
     expect(keys(table({ modifiedSinceAnalyze: 5000 }))).toEqual(["warn:staleStats"]);
     expect(keys(table({ autovacuumEnabled: false }))).toEqual(["warn:autovacuumDisabled"]);
     expect(keys(table({ xidAge: WRAP_LIMIT * 0.6 }))).toEqual(["warn:wraparound"]);

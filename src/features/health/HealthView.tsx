@@ -68,7 +68,6 @@ function Report({ connection, health }: { connection: Connection; health: Health
     return { tb, findings, level: worst(findings.map((f) => f.level)) };
   }), [health.tables]);
   const attention = assessed.filter((a) => a.level === "warn" || a.level === "crit");
-  const dbFindings = databaseFindings(db);
   const xid = wraparound(db.xidAge, db.freezeMaxAge);
   const mxid = wraparound(db.mxidAge, db.multixactFreezeMaxAge);
   const disabled = health.tables.filter((x) => !x.autovacuumEnabled).length;
@@ -80,40 +79,24 @@ function Report({ connection, health }: { connection: Connection; health: Health
     <div className="struct">
       {!db.fullVisibility && <div className="hint" style={{ marginTop: 0 }}><Icon name="visibility_off" small /><div>{t("health.limited")}</div></div>}
       {db.inRecovery && <div className="hint" style={{ marginTop: 0 }}><Icon name="dns" small /><div>{t("health.replica")}</div></div>}
-      <div className="hcards">
-        <div className={`hcard ${xid}`}>
-          <div className="hcard-t">{t("health.card.wraparound")}</div>
-          <div className="hcard-v">{percent(db.xidAge)}%</div>
-          <div className="hbar"><span style={{ width: `${Math.min(100, percent(db.xidAge))}%` }} /></div>
-          <div className="hcard-s">{t("health.card.xidAge", { age: compactCount(db.xidAge), freeze: compactCount(db.freezeMaxAge) })}</div>
-          {unexplained && <div className="hcard-s">{t("health.card.catalog")}</div>}
-        </div>
-        <div className={`hcard ${mxid}`}>
-          <div className="hcard-t">{t("health.card.multixact")}</div>
-          <div className="hcard-v">{percent(db.mxidAge)}%</div>
-          <div className="hbar"><span style={{ width: `${Math.min(100, percent(db.mxidAge))}%` }} /></div>
-          <div className="hcard-s">{t("health.card.mxidAge", { age: compactCount(db.mxidAge) })}</div>
-        </div>
-        <div className={`hcard ${!db.autovacuum ? "crit" : disabled ? "warn" : "ok"}`}>
-          <div className="hcard-t">{t("health.card.autovacuum")}</div>
-          <div className="hcard-v">{db.autovacuum ? t("health.on") : t("health.off")}</div>
-          <div className="hcard-s">{disabled ? t("health.card.disabledTables", { count: disabled }) : t("health.card.allEnabled")}</div>
-        </div>
-        <div className={`hcard ${worst(attention.map((a) => a.level))}`}>
-          <div className="hcard-t">{t("health.card.tables")}</div>
-          <div className="hcard-v">{attention.length}<span className="muted" style={{ fontSize: 14 }}> / {health.tables.length}</span></div>
-          <div className="hcard-s">{t("health.card.needAttention")}</div>
-        </div>
-        <div className="hcard info">
-          <div className="hcard-t">{t("health.card.stats")}</div>
-          <div className="hcard-v" style={{ fontSize: 18 }}>{ago(db.statsReset ?? db.serverStarted, now)}</div>
-          <div className="hcard-s">{t("health.card.statsNote")}</div>
-        </div>
-      </div>
-      {dbFindings.length > 0 && (
-        <div className="hint" style={{ marginTop: 0 }}><Icon name="warning" small />
-          <div>{dbFindings.map((f) => <div key={f.key}>{findingText(f)}</div>)}</div></div>
-      )}
+      <Findings connection={connection} health={health} attention={attention} now={now} />
+
+      <section className="hsection">
+        <h4>{t("health.database")}</h4>
+        <table className="props"><tbody>
+          <tr><th>{t("health.prop.xid")}</th><td className="mono">{compactCount(db.xidAge)}</td>
+            <td><Dot level={xid} />{t("health.prop.ofLimit", { percent: percent(db.xidAge) })} · {t("health.prop.freezesAt", { age: compactCount(db.freezeMaxAge) })}
+              {unexplained && <span className="muted"> · {t("health.card.catalog")}</span>}</td></tr>
+          <tr><th>{t("health.prop.mxid")}</th><td className="mono">{compactCount(db.mxidAge)}</td>
+            <td><Dot level={mxid} />{t("health.prop.ofLimit", { percent: percent(db.mxidAge) })}</td></tr>
+          <tr><th>{t("health.card.autovacuum")}</th><td>{db.autovacuum ? t("health.on") : t("health.off")}</td>
+            <td><Dot level={!db.autovacuum ? "crit" : disabled ? "warn" : "ok"} />{disabled ? t("health.card.disabledTables", { count: disabled }) : t("health.card.allEnabled")}</td></tr>
+          <tr><th>{t("health.card.tables")}</th><td className="mono">{health.tables.length}</td>
+            <td><Dot level={worst(attention.map((x) => x.level))} />{t("health.prop.attention", { count: attention.length })}</td></tr>
+          <tr><th>{t("health.card.stats")}</th><td>{ago(db.statsReset ?? db.serverStarted, now)}</td>
+            <td className="muted">{t("health.card.statsNote")}</td></tr>
+        </tbody></table>
+      </section>
 
       {health.vacuums.length > 0 && (
         <div className="card"><h3><Icon name="cleaning_services" />{t("health.vacuums")}<span className="sp" /><span className="muted" style={{ fontWeight: 400 }}>{health.vacuums.length}</span></h3>
@@ -145,6 +128,50 @@ function Report({ connection, health }: { connection: Connection; health: Health
 
       <Tables connection={connection} rows={assessed} attentionCount={attention.length} now={now} />
     </div>
+  );
+}
+
+function Dot({ level }: { level: Level }) {
+  return <span className={`hdot ${level}`} aria-label={level} />;
+}
+
+const MAX_FINDINGS = 8;
+
+/** The first thing on the page: what is wrong, worst first; one line when nothing is. */
+function Findings({ connection, health, attention, now }: { connection: Connection; health: Health; attention: Row[]; now: number }) {
+  const openStructure = useApp((s) => s.openStructure);
+  const rank = (l: Level) => ["ok", "info", "warn", "crit"].indexOf(l);
+  const lines: { key: string; level: Level; subject: string; text: string; open?: () => void }[] = [
+    ...databaseFindings(health.database).map((f) => ({ key: `db:${f.key}`, level: f.level, subject: health.database.name, text: findingText(f) })),
+    ...health.xminHolders
+      .map((h) => ({ h, level: holderLevel(h, now, health.database.freezeMaxAge) }))
+      .filter(({ level }) => level === "warn" || level === "crit")
+      .map(({ h, level }) => ({
+        key: `h:${h.kind}:${h.id}`, level, subject: h.kind === "session" ? `pid ${h.id}` : h.id,
+        text: [t(`health.holder.${h.kind}` as MessageKey), h.state, h.since ? t("health.openFor", { time: ago(h.since, now).replace(" ago", "") }) : null,
+          [h.user, h.application].filter(Boolean).join(" · ") || null].filter(Boolean).join(" · "),
+      })),
+    ...attention.map((a) => ({
+      key: `t:${a.tb.oid}`, level: a.level, subject: `${a.tb.schema}.${a.tb.name}`,
+      text: a.findings.filter((f) => f.level === "warn" || f.level === "crit").map(findingText).join(" · "),
+      open: () => openStructure(connection.id, { oid: a.tb.oid, schema: a.tb.schema, name: a.tb.name }),
+    })),
+  ].sort((x, y) => rank(y.level) - rank(x.level));
+  if (!lines.length) {
+    return <div className="hfind ok"><Icon name="check_circle" small fill />{t("health.noProblems", { count: health.tables.length })}</div>;
+  }
+  return (
+    <section className="hsection">
+      <h4>{t("health.problems", { count: lines.length })}</h4>
+      <div className="hfinds">
+        {lines.slice(0, MAX_FINDINGS).map((l) => (
+          <div key={l.key} className={`hfind ${l.level}`} onDoubleClick={l.open} title={l.open ? t("health.rowHint") : undefined}>
+            <Icon name={ICON[l.level]} small fill /><span className="subj">{l.subject}</span><span>{l.text}</span>
+          </div>
+        ))}
+        {lines.length > MAX_FINDINGS && <div className="muted" style={{ fontSize: 12, padding: "4px 0" }}>{t("health.moreFindings", { count: lines.length - MAX_FINDINGS })}</div>}
+      </div>
+    </section>
   );
 }
 

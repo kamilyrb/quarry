@@ -53,7 +53,9 @@ export function tableFindings(t: TableHealth): Finding[] {
     // Twice the trigger point: autovacuum is not keeping up with this table.
     out.push({ level: "warn", key: "dead", vars: { percent: Math.round(ratio * 100) } });
   }
-  if (t.liveRows > 0 && t.lastAnalyze === null && t.lastAutoanalyze === null) {
+  // Small tables never reach the autoanalyze trigger (50 changed rows by default): that is normal.
+  const changed = Math.max(t.liveRows, t.modifiedSinceAnalyze);
+  if (t.lastAnalyze === null && t.lastAutoanalyze === null && changed >= Math.max(t.analyzeThreshold, DEAD_MIN)) {
     out.push({ level: "warn", key: "neverAnalyzed" });
   } else if (t.modifiedSinceAnalyze >= DEAD_MIN && t.modifiedSinceAnalyze >= 2 * Math.max(t.analyzeThreshold, 1)) {
     out.push({ level: "warn", key: "staleStats" });
