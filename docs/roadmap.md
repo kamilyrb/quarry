@@ -66,15 +66,15 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **XLSX export** (ADR-0030): `rust_xlsxwriter` ile Rust'ta; yüklü satırlar ve "All rows" (READ ONLY yeniden
   çalıştırma, constant-memory; kayıpsız çözülemeyen tipler sunucuda `::text`; zip transaction kapanınca). Boolean /
   sayı tipli, int8 / numeric sadece 15 basamakta tamsa sayı, tarih dahil gerisi metin (formül olmaz). Excel sınırları
-  (satır, kolon, 32.767 karakter) hata verir, kesmez. db-safety-reviewer'dan geçti. Native uygulamada denenmedi.
+  (satır, kolon, 32.767 karakter) hata verir, kesmez. db-safety-reviewer'dan geçti. Native uygulamada
+  yüklü satırlarla denendi (native "Kaydet" dialogu dahil); "All rows" XLSX native'de denenmedi.
   Bilinen risk: temp dizini dolarsa `rust_xlsxwriter` panic eder → uygulama kapanır (upstream).
 - Testler: **123 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **86 frontend**. Tüm ADR'ler kabul edildi
   (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini, export (native "Kaydet"
-   dialogu ve XLSX dahil), grid düzenleme, sayfalama, SSH tüneli ve özel CA native uygulamada denenmedi (Health
-   denendi).
+1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini, "All rows" export, grid
+   düzenleme, sayfalama, SSH tüneli ve özel CA native uygulamada denenmedi (Health ve yüklü satır export'u denendi).
    SSH tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS) denenmeli.
 2. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
 3. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik

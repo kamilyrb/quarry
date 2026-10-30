@@ -1,5 +1,5 @@
 // Result-set export formats (ADR-0025). Pure: they turn the rows the grid already holds into text.
-// XLSX (ADR-0030) is binary and written by the backend; its preview is the TSV of the same rows.
+// XLSX (ADR-0030) is binary and written by the backend; its preview shows the cell texts, unescaped.
 import type { CellValue, Column } from "../../api";
 import { quoteIdent } from "../explorer/SchemaTree";
 
@@ -17,6 +17,13 @@ export function toDelimited(columns: Column[], rows: CellValue[][], delimiter: "
   const lines = rows.map((r) => r.map((v) => field(text(v))).join(delimiter));
   if (header) lines.unshift(columns.map((c) => field(c.name)).join(delimiter));
   return lines.join("\r\n") + "\r\n";
+}
+
+/** One line per row, cells as they will read in the sheet (no CSV quoting); tabs and line breaks shown as spaces. */
+export function toCellPreview(columns: Column[], rows: CellValue[][]): string {
+  const cell = (s: string) => s.replace(/[\t\r\n]+/g, " ");
+  const lines = [columns.map((c) => cell(c.name)), ...rows.map((r) => r.map((v) => cell(text(v))))];
+  return lines.map((l) => l.join("\t")).join("\n") + "\n";
 }
 
 /** Distinct keys for an object per row (`SELECT a, a` → `a`, `a_2`). */
@@ -80,7 +87,7 @@ export function render(format: Format, columns: Column[], rows: CellValue[][], o
   switch (format) {
     case "csv": return toDelimited(columns, rows, ",", opts.header);
     case "tsv": return toDelimited(columns, rows, "\t", opts.header);
-    case "xlsx": return toDelimited(columns, rows, "\t", true);
+    case "xlsx": return toCellPreview(columns, rows);
     case "json": return toJson(columns, rows);
     case "markdown": return toMarkdown(columns, rows);
     case "sql": return toSqlInsert(columns, rows, opts.table);

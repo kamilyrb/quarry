@@ -46,7 +46,7 @@ describe("export table guess", async () => {
 
   it("previews XLSX as the same rows with a header, and streams it for All rows", () => {
     const opts = { table: "t", header: false };
-    expect(render("xlsx", columns, rows, opts)).toBe(toDelimited(columns, rows, "\t", true));
+    expect(render("xlsx", columns, rows, opts)).toBe('id\tnote\tok\n1\tsay "hi", then leave\ttrue\n2\t\tfalse\n');
     expect(ALL_ROWS_FORMATS).toContain("xlsx");
   });
 });
