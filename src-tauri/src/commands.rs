@@ -314,6 +314,42 @@ pub async fn export_to_file(
     Ok(Some(path.display().to_string()))
 }
 
+/// Saves the rows the grid holds as an XLSX workbook (ADR-0030), through the same native save
+/// dialog and private file as the text formats. `None` if they cancelled.
+#[tauri::command]
+pub async fn export_xlsx(
+    app: tauri::AppHandle,
+    file_name: String,
+    columns: Vec<crate::xlsx::XlsxColumn>,
+    rows: Vec<Vec<serde_json::Value>>,
+) -> AppResult<Option<String>> {
+    let joined =
+        |e: tokio::task::JoinError| AppError::Invalid(format!("the XLSX export stopped: {e}"));
+    // Built before the dialog: a value Excel cannot hold fails before anything is asked or written.
+    let sheet = tokio::task::spawn_blocking(move || {
+        let mut sheet = crate::xlsx::XlsxWriter::new(columns)?;
+        for row in &rows {
+            sheet.push(row)?;
+        }
+        Ok::<_, AppError>(sheet)
+    })
+    .await
+    .map_err(joined)??;
+    let Some(path) = ask_save_path(&app, &file_name).await? else {
+        return Ok(None);
+    };
+    let shown = path.display().to_string();
+    tokio::task::spawn_blocking(move || {
+        let mut file = crate::files::PrivateFile::create(&path)?;
+        sheet.finish(&mut file)?;
+        file.commit()?;
+        Ok::<_, AppError>(())
+    })
+    .await
+    .map_err(joined)??;
+    Ok(Some(shown))
+}
+
 /// Rows `offset..offset + limit` of a SELECT, run again in a read-only transaction (ADR-0027).
 #[tauri::command]
 pub async fn fetch_page(

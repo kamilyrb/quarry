@@ -5,6 +5,7 @@
 //! changes hidden in a "read" fail instead of happening again; a volatile call inside a function
 //! mislabelled STABLE / IMMUTABLE can still run, as for any read-only read (reduced, not closed).
 
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -19,6 +20,10 @@ use super::{
 };
 use crate::classifier::{self, Statement, StatementKind};
 use crate::error::{AppError, AppResult};
+use crate::xlsx::{XlsxColumn, XlsxWriter};
+use tokio_postgres::types::Type;
+
+use super::value::Cell;
 
 /// A full export may read for a long time; reads in the console stop at 5 minutes. On production the
 /// console's limit applies: an hour-long read holds its tables' locks (a migration queued behind it
@@ -31,6 +36,7 @@ pub enum ExportFormat {
     Csv,
     Tsv,
     Json,
+    Xlsx,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,8 +44,31 @@ pub enum ExportFormat {
 pub struct ExportSummary {
     pub path: String,
     pub bytes: u64,
-    /// Exact for JSON; `None` for CSV / TSV (values may hold line breaks).
+    /// Exact for JSON and XLSX; `None` for CSV / TSV (values may hold line breaks).
     pub rows: Option<u64>,
+}
+
+/// Types the grid's decoder turns into a cell without losing anything (ADR-0030). Others (dates
+/// out of chrono's range, `24:00`, arrays of bytea, geometric and range types, unknown types …) are
+/// exported as PostgreSQL's own text.
+fn decoded_exactly(ty: &Type) -> bool {
+    matches!(
+        *ty,
+        Type::BOOL
+            | Type::INT2
+            | Type::INT4
+            | Type::INT8
+            | Type::FLOAT4
+            | Type::FLOAT8
+            | Type::NUMERIC
+            | Type::TEXT
+            | Type::VARCHAR
+            | Type::BPCHAR
+            | Type::NAME
+            | Type::JSON
+            | Type::JSONB
+            | Type::UUID
+    )
 }
 
 /// The single SELECT (or VALUES / TABLE) in `sql`, and its text. Anything else cannot be re-run safely
@@ -119,7 +148,8 @@ impl Session {
     }
 
     /// Every row of a SELECT, run again read-only, streamed into `path` without holding the rows.
-    /// CSV / TSV come from PostgreSQL's own `COPY … TO STDOUT`; JSON is an array of `row_to_json`.
+    /// CSV / TSV come from PostgreSQL's own `COPY … TO STDOUT`; JSON is an array of `row_to_json`;
+    /// XLSX is a typed sheet (ADR-0030), zipped once the transaction has ended.
     pub async fn export_all(
         &self,
         sql: &str,
@@ -168,6 +198,7 @@ impl Session {
             .await?;
             let summary = with_running(&flags, async {
                 let mut bytes = 0u64;
+                let mut xlsx = None;
                 let mut write = |chunk: &[u8]| -> AppResult<()> {
                     file.write_all(chunk)?;
                     bytes += chunk.len() as u64;
@@ -208,15 +239,70 @@ impl Session {
                         write(b"\n]\n")?;
                         Some(n)
                     }
+                    ExportFormat::Xlsx => {
+                        // Columns by position (names may repeat or be `?column?`); every type the
+                        // grid's decoder does not hold exactly comes as the server's own text.
+                        let probe = wrap(&text, "SELECT * FROM {q} AS socviewer_row");
+                        let columns: Vec<XlsxColumn> = tx
+                            .prepare(probe.as_str())
+                            .await?
+                            .columns()
+                            .iter()
+                            .map(|c| XlsxColumn {
+                                name: c.name().to_owned(),
+                                type_name: c.type_().name().to_owned(),
+                                exact: decoded_exactly(c.type_()),
+                            })
+                            .collect();
+                        let query = if columns.is_empty() {
+                            probe
+                        } else {
+                            let alias = |i: usize| format!("socviewer_c{}", i + 1);
+                            let list: Vec<String> = columns
+                                .iter()
+                                .enumerate()
+                                .map(|(i, c)| {
+                                    if c.exact {
+                                        alias(i)
+                                    } else {
+                                        format!("{}::pg_catalog.text", alias(i))
+                                    }
+                                })
+                                .collect();
+                            let aliases: Vec<String> = (0..columns.len()).map(alias).collect();
+                            wrap(
+                                &text,
+                                &format!(
+                                    "SELECT {} FROM {{q}} AS socviewer_row({})",
+                                    list.join(", "),
+                                    aliases.join(", ")
+                                ),
+                            )
+                        };
+                        let mut sheet = XlsxWriter::new(columns)?;
+                        let stream = tx.query_raw(query.as_str(), std::iter::empty::<i32>()).await?;
+                        pin_mut!(stream);
+                        let mut values = Vec::new();
+                        while let Some(row) = stream.next().await {
+                            let row = row?;
+                            values.clear();
+                            for i in 0..row.len() {
+                                values.push(row.try_get::<_, Cell>(i)?.0);
+                            }
+                            sheet.push(&values)?;
+                        }
+                        xlsx = Some(sheet);
+                        None
+                    }
                 };
-                Ok::<_, AppError>((bytes, rows))
+                Ok::<_, AppError>((bytes, rows, xlsx))
             })
             .await?;
             tx.rollback().await?;
             Ok::<_, AppError>(summary)
         }
         .await;
-        let (bytes, rows) = match result {
+        let (bytes, rows, xlsx) = match result {
             Ok(summary) => summary,
             Err(e) => {
                 // Dropping `file` removes the partial data; the chosen path is untouched.
@@ -234,11 +320,32 @@ impl Session {
                 return Err(e);
             }
         }
-        file.commit()?;
+        let Some(sheet) = xlsx else {
+            file.commit()?;
+            return Ok(ExportSummary {
+                path: path.display().to_string(),
+                bytes,
+                rows,
+            });
+        };
+        // The workbook is zipped after the transaction has ended (no snapshot or locks held while
+        // it compresses) and off the async runtime. Stop pressed during the read still counts.
+        drop(guard);
+        if self.cancel_epoch.load(Ordering::SeqCst) != epoch {
+            return Err(AppError::Cancelled);
+        }
+        let (bytes, rows) = tokio::task::spawn_blocking(move || -> AppResult<(u64, u64)> {
+            let rows = sheet.finish(&mut file)?;
+            let bytes = file.seek(SeekFrom::End(0))?;
+            file.commit()?;
+            Ok((bytes, rows))
+        })
+        .await
+        .map_err(|e| AppError::Invalid(format!("the XLSX export stopped: {e}")))??;
         Ok(ExportSummary {
             path: path.display().to_string(),
             bytes,
-            rows,
+            rows: Some(rows),
         })
     }
 }

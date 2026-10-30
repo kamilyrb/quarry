@@ -31,6 +31,7 @@ postgres-native-tls = "0.5.3"
 native-tls = "0.2.18"
 rusqlite = { version = "0.41", features = ["bundled"] }
 tauri-plugin-dialog = "2"
+rust_xlsxwriter = { version = "0.102.0", features = ["constant_memory"] }
 
 [profile.release]
 codegen-units = 1

@@ -1,10 +1,13 @@
 // Result-set export formats (ADR-0025). Pure: they turn the rows the grid already holds into text.
+// XLSX (ADR-0030) is binary and written by the backend; its preview is the TSV of the same rows.
 import type { CellValue, Column } from "../../api";
 import { quoteIdent } from "../explorer/SchemaTree";
 
-export type Format = "csv" | "tsv" | "json" | "markdown" | "sql";
-export const FORMATS: Format[] = ["csv", "tsv", "json", "markdown", "sql"];
-export const EXTENSION: Record<Format, string> = { csv: "csv", tsv: "tsv", json: "json", markdown: "md", sql: "sql" };
+export type Format = "csv" | "tsv" | "json" | "markdown" | "sql" | "xlsx";
+export const FORMATS: Format[] = ["csv", "tsv", "json", "markdown", "sql", "xlsx"];
+export const EXTENSION: Record<Format, string> = { csv: "csv", tsv: "tsv", json: "json", markdown: "md", sql: "sql", xlsx: "xlsx" };
+/** Formats the backend can stream for every row of a re-run SELECT (ADR-0027, ADR-0030). */
+export const ALL_ROWS_FORMATS: Format[] = ["csv", "tsv", "json", "xlsx"];
 
 const text = (v: CellValue): string => (v === null ? "" : typeof v === "string" ? v : JSON.stringify(v));
 
@@ -77,6 +80,7 @@ export function render(format: Format, columns: Column[], rows: CellValue[][], o
   switch (format) {
     case "csv": return toDelimited(columns, rows, ",", opts.header);
     case "tsv": return toDelimited(columns, rows, "\t", opts.header);
+    case "xlsx": return toDelimited(columns, rows, "\t", true);
     case "json": return toJson(columns, rows);
     case "markdown": return toMarkdown(columns, rows);
     case "sql": return toSqlInsert(columns, rows, opts.table);

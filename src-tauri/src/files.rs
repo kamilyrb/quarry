@@ -4,7 +4,7 @@
 //! looser permissions are not inherited, and a symlink at the target is replaced, not written through.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub struct PrivateFile {
@@ -33,13 +33,6 @@ impl PrivateFile {
         })
     }
 
-    pub fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.file
-            .as_mut()
-            .expect("written before commit")
-            .write_all(bytes)
-    }
-
     /// Flushes and moves the finished file over the target.
     pub fn commit(mut self) -> std::io::Result<()> {
         let mut file = self.file.take().expect("committed once");
@@ -56,6 +49,26 @@ impl Drop for PrivateFile {
         if self.file.take().is_some() {
             let _ = std::fs::remove_file(&self.tmp);
         }
+    }
+}
+
+/// For writers that need to seek back, such as the XLSX zip (ADR-0030).
+impl Write for PrivateFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.file
+            .as_mut()
+            .expect("written before commit")
+            .write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.as_mut().expect("written before commit").flush()
+    }
+}
+
+impl Seek for PrivateFile {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.file.as_mut().expect("written before commit").seek(pos)
     }
 }
 

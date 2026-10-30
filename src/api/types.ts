@@ -487,11 +487,13 @@ export interface Api {
   /** Rows offset..offset+limit of a SELECT, run again in a read-only transaction (ADR-0027). */
   fetchPage(connectionId: string, sql: string, offset: number, limit: number): Promise<QueryResult>;
   /** Runs a SELECT again (read-only) and streams every row into a file picked in the save dialog; null if cancelled. */
-  exportQuery(connectionId: string, sql: string, format: "csv" | "tsv" | "json", header: boolean, fileName: string): Promise<ExportSummary | null>;
+  exportQuery(connectionId: string, sql: string, format: "csv" | "tsv" | "json" | "xlsx", header: boolean, fileName: string): Promise<ExportSummary | null>;
   /** Native file picker for a CA certificate; the chosen path, or null. */
   chooseCertificate(): Promise<string | null>;
   /** Opens the native save dialog and writes `contents` there (0600); the saved path, or null if cancelled. */
   exportToFile(fileName: string, contents: string): Promise<string | null>;
+  /** The loaded rows as an XLSX workbook, written by the backend through the same save dialog (ADR-0030). */
+  exportXlsx(fileName: string, columns: Column[], rows: CellValue[][]): Promise<string | null>;
   listSavedQueries(): Promise<SavedQuery[]>;
   /** Creates or updates; names are unique per folder. Never runs anything. */
   saveQuery(query: SavedQueryInput): Promise<SavedQuery>;

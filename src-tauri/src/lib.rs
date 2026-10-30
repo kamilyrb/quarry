@@ -10,6 +10,7 @@ mod redact;
 mod secrets;
 mod tunnel;
 mod workspace;
+mod xlsx;
 
 use tauri::Manager;
 
@@ -61,6 +62,7 @@ pub fn run() {
             commands::save_query,
             commands::delete_saved_query,
             commands::export_to_file,
+            commands::export_xlsx,
             commands::fetch_page,
             commands::export_query,
             commands::choose_certificate,

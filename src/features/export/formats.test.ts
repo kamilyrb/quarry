@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CellValue, Column } from "../../api";
-import { lossyColumns, qualifiedName, sqlLiteral, toDelimited, toJson, toMarkdown, toSqlInsert } from "./formats";
+import { ALL_ROWS_FORMATS, lossyColumns, qualifiedName, render, sqlLiteral, toDelimited, toJson, toMarkdown, toSqlInsert } from "./formats";
 
 const columns: Column[] = [{ name: "id", type: "int8" }, { name: "note", type: "text" }, { name: "ok", type: "bool" }];
 const rows: CellValue[][] = [["1", 'say "hi", then\nleave', true], ["2", null, false]];
@@ -42,5 +42,11 @@ describe("export table guess", async () => {
     expect(guessTable("SELECT * FROM public.orders WHERE id = 1")).toBe("public.orders");
     expect(guessTable('select a from "My Schema"."Orders" o')).toBe("My Schema.Orders");
     expect(guessTable("SELECT 1")).toBeNull();
+  });
+
+  it("previews XLSX as the same rows with a header, and streams it for All rows", () => {
+    const opts = { table: "t", header: false };
+    expect(render("xlsx", columns, rows, opts)).toBe(toDelimited(columns, rows, "\t", true));
+    expect(ALL_ROWS_FORMATS).toContain("xlsx");
   });
 });

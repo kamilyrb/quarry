@@ -387,6 +387,10 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async exportQuery(connectionId, sql, format, header, fileName) {
       const page = await this.fetchPage(connectionId, sql, 0, MAX_ROW_LIMIT);
+      if (format === "xlsx") {
+        const path = await this.exportXlsx(fileName, page.columns, page.rows);
+        return path ? { path, bytes: 0, rows: page.rows.length } : null;
+      }
       const body = format === "json"
         ? JSON.stringify(page.rows.map((r) => Object.fromEntries(r.map((v, i) => [page.columns[i].name, v]))), null, 2)
         : [...(header ? [page.columns.map((c) => c.name)] : []), ...page.rows].map((r) => r.map((v) => (v === null ? "" : String(v))).join(format === "tsv" ? "\t" : ",")).join("\n");
@@ -395,6 +399,10 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async chooseCertificate() {
       return "/Users/you/certs/rds-global-bundle.pem";
+    },
+    async exportXlsx(fileName) {
+      // The browser preview has no XLSX writer; it only reports where the file would be.
+      return `Downloads/${fileName}`;
     },
     async exportToFile(fileName, contents) {
       // The browser preview downloads instead of showing a save dialog.

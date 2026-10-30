@@ -1,5 +1,6 @@
 // Export the current result (ADR-0025): the rows the grid holds, as CSV / TSV / JSON / Markdown / SQL
-// INSERT, copied or saved through the native save dialog. Nothing is queried again.
+// INSERT / XLSX (ADR-0030), copied or saved through the native save dialog. Nothing is queried again
+// unless All rows is chosen (ADR-0027).
 import { useMemo, useState } from "react";
 import { api, type ApiError, type CellValue, type Column, type Connection } from "../../api";
 import { copyText } from "../../components/clipboard";
@@ -8,7 +9,7 @@ import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
-import { EXTENSION, FORMATS, lossyColumns, render, type Format } from "./formats";
+import { ALL_ROWS_FORMATS, EXTENSION, FORMATS, lossyColumns, render, type Format } from "./formats";
 
 const PREVIEW_ROWS = 8;
 
@@ -40,8 +41,8 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, pag
   const [busy, setBusy] = useState(false);
   const partial = truncated || offset > 0;
   const [scope, setScope] = useState<"loaded" | "all">(pageable && partial ? "all" : "loaded");
-  // All rows are streamed by the backend: CSV, TSV and JSON only.
-  const allPossible = pageable && (format === "csv" || format === "tsv" || format === "json");
+  // All rows are streamed by the backend: CSV, TSV, JSON and XLSX only.
+  const allPossible = pageable && ALL_ROWS_FORMATS.includes(format);
   const all = scope === "all" && allPossible;
   const [error, setError] = useState<string | null>(null);
   const opts = { table, header };
@@ -60,7 +61,7 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, pag
     if (all) {
       try {
         const done = await useApp.getState().withSession(c.id, () =>
-          api.exportQuery(c.id, sql, format as "csv" | "tsv" | "json", header, `${baseName}.${EXTENSION[format]}`));
+          api.exportQuery(c.id, sql, format as "csv" | "tsv" | "json" | "xlsx", header, `${baseName}.${EXTENSION[format]}`));
         if (done) {
           showSnack("download_done", done.rows !== null
             ? t("export.saved", { count: done.rows.toLocaleString("en-US"), path: done.path })
@@ -76,7 +77,10 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, pag
       return;
     }
     try {
-      const path = await api.exportToFile(`${baseName}.${EXTENSION[format]}`, render(format, columns, rows, opts));
+      const fileName = `${baseName}.${EXTENSION[format]}`;
+      const path = format === "xlsx"
+        ? await api.exportXlsx(fileName, columns, rows)
+        : await api.exportToFile(fileName, render(format, columns, rows, opts));
       if (path) {
         showSnack("download_done", t("export.saved", { count: rows.length, path }));
         onClose();
@@ -95,7 +99,7 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, pag
         {busy && all
           ? <button className="btn" onClick={() => void api.cancelQuery(c.id).catch(() => {})}>{t("export.stop")}</button>
           : <button className="btn" onClick={onClose}>{t("common.cancel")}</button>}
-        <button className="btn tonal" disabled={all || busy} onClick={() => void copy()}><Icon name="content_copy" small />{t("export.copy")}</button>
+        <button className="btn tonal" disabled={all || busy || format === "xlsx"} onClick={() => void copy()}><Icon name="content_copy" small />{t("export.copy")}</button>
         <button className="btn filled" disabled={busy} onClick={() => void save()}>
           <Icon name={busy ? "progress_activity" : "save"} small />{t(busy && all ? "export.exporting" : "export.save")}</button>
       </>}>
@@ -127,6 +131,7 @@ export function ExportDialog({ connection: c, columns, rows, truncated, sql, pag
           <input id="export-table" value={table} onChange={(e) => setTable(e.target.value)} spellCheck={false} />
         </div>
       )}
+      {format === "xlsx" && <div className="note-box"><Icon name="info" /><div>{t("export.xlsxNote")}</div></div>}
       <pre className="sq-preview">{preview}{rows.length > PREVIEW_ROWS ? "…\n" : ""}</pre>
       {all && <div className="note-box"><Icon name="info" /><div>{t(c.env === "prod" ? "export.allProd" : "export.allNote")}</div></div>}
       {partial && !all && <div className="note-box warn"><Icon name="warning" /><div>{t(pageable ? "export.loadedOnly" : "export.truncated", { count: rows.length.toLocaleString("en-US") })}</div></div>}

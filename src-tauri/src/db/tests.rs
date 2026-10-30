@@ -1551,6 +1551,94 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     let parsed: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
     assert_eq!((parsed.len(), summary.rows), (5000, Some(5000)));
     assert_eq!(parsed[0], json!({"id": 1, "note": "row 1"}));
+    // XLSX: typed cells, bytea in full, every row; a re-run cannot repeat a side effect.
+    let xlsx = dir.join("t.xlsx");
+    let summary = ro
+        .export_all(
+            "SELECT id, note, id::int8 * 1000 AS big, decode(repeat('ab', 300), 'hex') AS raw \
+             FROM socviewer_page.t ORDER BY id",
+            ExportFormat::Xlsx,
+            true,
+            &xlsx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.rows, Some(5000));
+    assert_eq!(summary.bytes, std::fs::metadata(&xlsx).unwrap().len());
+    let sheet = std::process::Command::new("unzip")
+        .args(["-p", xlsx.to_str().unwrap(), "xl/worksheets/sheet1.xml"])
+        .output()
+        .unwrap()
+        .stdout;
+    let sheet = String::from_utf8(sheet).unwrap();
+    assert!(
+        sheet.contains("<c r=\"C5001\"><v>5000000</v>"),
+        "int8 as a number"
+    );
+    assert!(sheet.contains("<c r=\"D5001\""));
+    assert!(
+        sheet.contains(&format!("\\x{}", "ab".repeat(300))),
+        "bytea in full, not the grid's preview"
+    );
+    // Types without an exact decoder come as the server's text, never as `<type>` or a preview.
+    let odd = dir.join("odd.xlsx");
+    let summary = ro
+        .export_all(
+            "SELECT point(1,2) AS p, ARRAY[decode(repeat('ab',300),'hex')] AS raws, \
+             int4range(1,5) AS r, '12:00+03'::timetz AS tz, B'101' AS b, ROW(1,'x') AS rec, \
+             '24:00'::time AS t, 1 AS p, '' AS empty",
+            ExportFormat::Xlsx,
+            true,
+            &odd,
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.rows, Some(1));
+    let sheet = String::from_utf8(
+        std::process::Command::new("unzip")
+            .args(["-p", odd.to_str().unwrap(), "xl/worksheets/sheet1.xml"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    for expected in [
+        "(1,2)",
+        &format!("{{\"\\\\x{}\"}}", "ab".repeat(300)),
+        "[1,5)",
+        "12:00:00+03",
+        "101",
+        "(1,x)",
+        "24:00:00",
+    ] {
+        assert!(sheet.contains(expected), "{expected} in {sheet}");
+    }
+    assert!(!sheet.contains("&lt;"), "no <type> placeholder: {sheet}");
+    assert!(
+        sheet.contains("<c r=\"H2\"><v>1</v>"),
+        "duplicate column name by position"
+    );
+    let none = dir.join("none.xlsx");
+    ro.export_all(
+        "SELECT FROM generate_series(1, 3)",
+        ExportFormat::Xlsx,
+        true,
+        &none,
+    )
+    .await
+    .unwrap();
+    let broken_xlsx = dir.join("broken.xlsx");
+    assert!(
+        rw.export_all(
+            "SELECT socviewer_page.bump()",
+            ExportFormat::Xlsx,
+            true,
+            &broken_xlsx
+        )
+        .await
+        .is_err()
+    );
+    assert!(!broken_xlsx.exists());
     // A failure half-way leaves no partial file behind.
     let broken = dir.join("broken.csv");
     let failing = "SELECT 1 / (g - 4000) FROM generate_series(1, 5000) g";
