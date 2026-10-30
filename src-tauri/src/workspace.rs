@@ -255,6 +255,7 @@ mod tests {
             database: "app".into(),
             user: "u".into(),
             read_only: false,
+            ca_cert: None,
         }
     }
 

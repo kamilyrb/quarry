@@ -63,6 +63,7 @@ pub fn run() {
             commands::export_to_file,
             commands::fetch_page,
             commands::export_query,
+            commands::choose_certificate,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

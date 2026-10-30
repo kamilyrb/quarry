@@ -259,6 +259,108 @@ async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
     })
 }
 
+/// Largest CA file read; a certificate bundle is a few hundred kB at most.
+const MAX_CA_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Verifies the server's certificate and host name. With `ca` (a PEM file, ADR-0029) only the CAs
+/// in it are trusted, not the system's: a private CA (e.g. a cloud provider's) is pinned rather than
+/// added to everything the system already trusts.
+fn tls_connector(ca: Option<&str>) -> AppResult<native_tls::TlsConnector> {
+    let mut builder = native_tls::TlsConnector::builder();
+    if let Some(path) = ca.map(str::trim).filter(|p| !p.is_empty()) {
+        let bad = |why: String| AppError::Invalid(format!("CA certificate file {path}: {why}"));
+        let not_a_file = || bad("not a certificate file".into());
+        // Checked before opening (a FIFO would block the open) and again on the opened handle, which
+        // is what is read: a path swapped in between cannot bypass the type check or the size cap.
+        if !std::fs::metadata(path)
+            .map_err(|e| bad(e.to_string()))?
+            .is_file()
+        {
+            return Err(not_a_file());
+        }
+        let file = std::fs::File::open(path).map_err(|e| bad(e.to_string()))?;
+        if !file.metadata().map_err(|e| bad(e.to_string()))?.is_file() {
+            return Err(not_a_file());
+        }
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CA_BYTES + 1), &mut raw)
+            .map_err(|e| bad(e.to_string()))?;
+        if raw.len() as u64 > MAX_CA_BYTES {
+            return Err(not_a_file());
+        }
+        let pem = String::from_utf8(raw).map_err(|_| {
+            bad(
+                "not a PEM file (a DER .cer/.crt can be converted with `openssl x509 -inform der`)"
+                    .into(),
+            )
+        })?;
+        let certs = pem_certificates(&pem);
+        if certs.is_empty() {
+            return Err(bad("no PEM certificate found".into()));
+        }
+        for c in certs {
+            let cert =
+                native_tls::Certificate::from_pem(c.as_bytes()).map_err(|e| bad(e.to_string()))?;
+            builder.add_root_certificate(cert);
+        }
+        builder.disable_built_in_roots(true);
+    }
+    builder
+        .build()
+        .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))
+}
+
+/// Every `BEGIN CERTIFICATE … END CERTIFICATE` block of a bundle (native-tls reads one at a time).
+fn pem_certificates(pem: &str) -> Vec<&str> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let mut out = Vec::new();
+    let mut rest = pem;
+    while let Some(start) = rest.find(BEGIN) {
+        let Some(end) = rest[start..].find(END) else {
+            break;
+        };
+        let stop = start + end + END.len();
+        out.push(&rest[start..stop]);
+        rest = &rest[stop..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    #[test]
+    fn bundles_are_split_and_bad_files_refused() {
+        let pem = "junk\n-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----\n\
+                   -----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n";
+        assert_eq!(pem_certificates(pem).len(), 2);
+        assert!(pem_certificates("no certs").is_empty());
+        let dir = std::env::temp_dir().join(format!("socviewer-ca-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = dir.join("empty.pem");
+        std::fs::write(&empty, "nothing").unwrap();
+        assert!(tls_connector(Some(empty.to_str().unwrap())).is_err());
+        assert!(tls_connector(Some(dir.join("missing.pem").to_str().unwrap())).is_err());
+        assert!(
+            tls_connector(Some(dir.to_str().unwrap())).is_err(),
+            "a directory"
+        );
+        let big = dir.join("big.pem");
+        std::fs::write(&big, vec![b'A'; MAX_CA_BYTES as usize + 1]).unwrap();
+        assert!(
+            tls_connector(Some(big.to_str().unwrap())).is_err(),
+            "too big"
+        );
+        let der = dir.join("der.cer");
+        std::fs::write(&der, [0x30, 0x82, 0xff, 0xfe]).unwrap();
+        assert!(tls_connector(Some(der.to_str().unwrap())).is_err(), "DER");
+        assert!(tls_connector(None).is_ok());
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+
 /// Directly, or over one `ssh -W` stream through the bastion (ADR-0028). A failure before the
 /// server answered is reported with what ssh said (host key, authentication, unreachable).
 async fn open_via(
@@ -352,9 +454,9 @@ impl Session {
             Tls::None
         } else {
             cfg.ssl_mode(SslMode::Require);
-            native_tls::TlsConnector::new()
-                .map(|c| Tls::Native(MakeTlsConnector::new(c)))
-                .map_err(|e| AppError::Invalid(format!("TLS setup failed: {e}")))?
+            Tls::Native(MakeTlsConnector::new(tls_connector(
+                conn.ca_cert.as_deref(),
+            )?))
         };
         let mut client = open_via(&cfg, &tls, route.as_ref(), &conn.host).await?;
         let mut meta_config = cfg.clone();

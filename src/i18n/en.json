@@ -470,5 +470,10 @@
   "status.viaTunnel": "via SSH {bastion}",
   "status.tunnelNext": "SSH {bastion} on next connect",
   "status.tunnelHelp": "Connected through an SSH tunnel to {bastion}; TLS to the database is still required and verified.",
-  "console.error.tunnel": "SSH tunnel failed"
+  "console.error.tunnel": "SSH tunnel failed",
+  "conn.ca": "CA certificate (PEM)",
+  "conn.ca.placeholder": "System trust store",
+  "conn.ca.choose": "Choose…",
+  "conn.ca.help": "For servers whose certificate comes from a private CA (e.g. AWS RDS, Cloud SQL, a company CA). When set, only the CAs in this file are trusted, not the system's; the host name is always checked.",
+  "confirm.change.ca-cert": "The trusted CA certificate changes; it decides which server may receive the password. The stored password is removed unless you entered a new one."
 }

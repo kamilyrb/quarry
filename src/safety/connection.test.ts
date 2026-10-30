@@ -43,3 +43,12 @@ describe("helpers", () => {
     expect(groupTree(groups).map((x) => `${x.group.id}${x.depth}`)).toEqual(["a0", "b1", "c2", "d0"]);
   });
 });
+
+describe("trusted CA changes", () => {
+  it("count as protected on prod and read-only connections only", () => {
+    const base = { id: "p", name: "p", group: "g", host: "h", port: 5432, database: "d", user: "u", readOnly: false };
+    expect(protectedChanges({ ...base, env: "prod" }, { ...base, env: "prod", caCert: "/ca.pem" })).toEqual(["ca-cert"]);
+    expect(protectedChanges({ ...base, env: "prod", caCert: "/ca.pem" }, { ...base, env: "prod", caCert: null })).toEqual(["ca-cert"]);
+    expect(protectedChanges({ ...base, env: "dev" }, { ...base, env: "dev", caCert: "/ca.pem" })).toEqual([]);
+  });
+});

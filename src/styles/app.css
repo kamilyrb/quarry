@@ -142,6 +142,11 @@ button { font: inherit; color: inherit; }
 .chip.danger { color: var(--error); border-color: var(--error); }
 .chip:disabled { opacity: .45; cursor: default; }
 
+/* connection dialog: CA file */
+.tf.ca-field { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: center; }
+.tf.ca-field .help { grid-column: 1 / 3; }
+.tf.ca-field .btn { height: 44px; }
+
 /* paging */
 .session-warn.pager { gap: 6px; } .session-warn.pager .sp { flex: 1; }
 .session-warn.pager .chip { height: 24px; }

@@ -22,6 +22,8 @@ export interface Connection {
   database: string;
   user: string;
   readOnly: boolean;
+  /** PEM file with the CA certificate(s) to trust instead of the system's (ADR-0029). */
+  caCert?: string | null;
 }
 
 export interface Workspace {
@@ -486,6 +488,8 @@ export interface Api {
   fetchPage(connectionId: string, sql: string, offset: number, limit: number): Promise<QueryResult>;
   /** Runs a SELECT again (read-only) and streams every row into a file picked in the save dialog; null if cancelled. */
   exportQuery(connectionId: string, sql: string, format: "csv" | "tsv" | "json", header: boolean, fileName: string): Promise<ExportSummary | null>;
+  /** Native file picker for a CA certificate; the chosen path, or null. */
+  chooseCertificate(): Promise<string | null>;
   /** Opens the native save dialog and writes `contents` there (0600); the saved path, or null if cancelled. */
   exportToFile(fileName: string, contents: string): Promise<string | null>;
   listSavedQueries(): Promise<SavedQuery[]>;

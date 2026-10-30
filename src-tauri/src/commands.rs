@@ -143,8 +143,8 @@ fn record_end_of_unlock(audit: &AuditLog, closed: Option<Arc<Session>>) {
     }
 }
 
-/// When the target (host, port, user, database) changes, the old password must not follow it: it is
-/// replaced by `password`, or removed. If storing the new one fails, the old one is removed anyway.
+/// When the target (host, port, user, database) or the trusted CA changes, the old password must not
+/// follow it (ADR-0029): it is replaced by `password`, or removed. If storing the new one fails, the old one is removed anyway.
 async fn save_connection(
     store: &WorkspaceStore,
     secrets: &dyn SecretStore,
@@ -155,7 +155,8 @@ async fn save_connection(
 ) -> AppResult<(Workspace, Option<Arc<Session>>)> {
     let id = connection.id.clone();
     let previous = store.connection(&id).ok();
-    let target_changed = previous.is_some_and(|p| !p.same_target(&connection));
+    let target_changed =
+        previous.is_some_and(|p| !p.same_target(&connection) || p.ca_cert != connection.ca_cert);
     // Close first: no statement may run on the old session once the new settings are saved.
     let closed = sessions.close(&id).await;
     let ws = match confirmation {
@@ -349,6 +350,27 @@ pub async fn export_query(
         .export_all(&sql, format, header, &path)
         .await
         .map(Some)
+}
+
+/// Picks a CA certificate file with the native open dialog (ADR-0029); `None` if cancelled. The path
+/// is only stored with the connection; the file is read when connecting.
+#[tauri::command]
+pub async fn choose_certificate(app: tauri::AppHandle) -> AppResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Certificates", &["pem", "crt", "cer"])
+        .pick_file(move |p| {
+            let _ = tx.send(p);
+        });
+    let Some(chosen) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
+    chosen
+        .into_path()
+        .map(|p| Some(p.display().to_string()))
+        .map_err(|e| AppError::Invalid(format!("cannot use that file: {e}")))
 }
 
 /// The native save dialog, opened here so the path is the user's own choice (ADR-0025).
@@ -587,7 +609,8 @@ pub fn classify_sql(sql: String) -> AppResult<Vec<Statement>> {
 }
 
 /// Connects with unsaved settings and closes again. `password: None` reuses the stored password, but
-/// only when host, port, user and database are unchanged, so it is never sent to a new target.
+/// only when host, port, user, database and the trusted CA are unchanged, so it is never sent to a new
+/// target or to a server verified by a different CA (ADR-0029).
 #[tauri::command]
 pub async fn test_connection(
     store: State<'_, WorkspaceStore>,
@@ -598,7 +621,11 @@ pub async fn test_connection(
     let password = match password {
         Some(p) => Some(p),
         None => match store.connection(&connection.id) {
-            Ok(stored) if stored.same_target(&connection) => secrets.get(&connection.id)?,
+            Ok(stored)
+                if stored.same_target(&connection) && stored.ca_cert == connection.ca_cert =>
+            {
+                secrets.get(&connection.id)?
+            }
             _ => None,
         },
     };
@@ -669,6 +696,7 @@ mod tests {
             database: "app".into(),
             user: "u".into(),
             read_only: false,
+            ca_cert: None,
         };
         (store, dir, prod)
     }
@@ -819,6 +847,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(secrets.get("p").unwrap().as_deref(), Some("pw-b"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_new_trusted_ca_never_inherits_the_old_password() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw".into()),
+        )
+        .await
+        .unwrap();
+        let pinned = Connection {
+            ca_cert: Some("/tmp/other-ca.pem".into()),
+            ..prod
+        };
+        save_connection(&store, &secrets, &sessions, pinned, Some("payments"), None)
+            .await
+            .unwrap();
+        assert_eq!(secrets.get("p").unwrap(), None);
         std::fs::remove_dir_all(dir).ok();
     }
 

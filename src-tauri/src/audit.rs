@@ -182,6 +182,7 @@ mod tests {
             database: "pay".into(),
             user: "kamil".into(),
             read_only: false,
+            ca_cert: None,
         }
     }
 

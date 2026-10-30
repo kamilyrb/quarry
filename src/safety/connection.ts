@@ -4,7 +4,7 @@ import type { Connection, Environment, Group } from "../api/types";
 
 export const opensReadOnly = (c: Pick<Connection, "env" | "readOnly">) => c.env === "prod" || c.readOnly;
 
-export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database";
+export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database" | "ca-cert";
 
 /** What saving `to` over `from` changes that needs a typed confirmation (empty = save freely). */
 export function protectedChanges(from: Connection, to: Connection): ProtectedChange[] {
@@ -13,6 +13,8 @@ export function protectedChanges(from: Connection, to: Connection): ProtectedCha
   if (opensReadOnly(from) && !opensReadOnly(to)) out.push("read-only-off");
   if (from.env === "prod" || opensReadOnly(from)) {
     for (const k of ["name", "host", "port", "user", "database"] as const) if (from[k] !== to[k]) out.push(k);
+    // A different trusted CA decides who may receive the password (ADR-0029).
+    if ((from.caCert ?? null) !== (to.caCert ?? null)) out.push("ca-cert");
   }
   return out;
 }

@@ -393,6 +393,9 @@ export function createMockApi(initial: Workspace = sample): Api {
       const path = await this.exportToFile(fileName, body);
       return path ? { path, bytes: body.length, rows: format === "json" ? page.rows.length : null } : null;
     },
+    async chooseCertificate() {
+      return "/Users/you/certs/rds-global-bundle.pem";
+    },
     async exportToFile(fileName, contents) {
       // The browser preview downloads instead of showing a save dialog.
       const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));

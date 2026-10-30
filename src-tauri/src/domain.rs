@@ -44,6 +44,10 @@ pub struct Connection {
     /// Extra opt-in read-only for non-prod environments. Ignored for prod, which is always read-only.
     #[serde(default)]
     pub read_only: bool,
+    /// PEM file with the CA certificate(s) to verify the server against (ADR-0029). When set, only
+    /// these CAs are trusted, not the system's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert: Option<String>,
 }
 
 impl Connection {
@@ -72,7 +76,9 @@ impl Connection {
             || (self.opens_read_only() && !next.opens_read_only());
         let protected = self.is_protected();
         let identity_changed = self.name != next.name || !self.same_target(next);
-        lowers || (protected && identity_changed)
+        // A different trusted CA decides who may receive the password (ADR-0029).
+        let trust_changed = self.ca_cert != next.ca_cert;
+        lowers || (protected && (identity_changed || trust_changed))
     }
 }
 
@@ -98,6 +104,7 @@ mod tests {
             database: "app".into(),
             user: "u".into(),
             read_only,
+            ca_cert: None,
         }
     }
 
@@ -149,5 +156,22 @@ mod tests {
             serde_json::to_string(&Environment::Prod).unwrap(),
             "\"prod\""
         );
+    }
+
+    #[test]
+    fn changing_the_trusted_ca_of_a_protected_connection_needs_the_name() {
+        let prod = conn(Environment::Prod, false);
+        let pinned = Connection {
+            ca_cert: Some("/etc/rds-ca.pem".into()),
+            ..prod.clone()
+        };
+        assert!(prod.needs_confirmation_to_change_to(&pinned));
+        assert!(pinned.needs_confirmation_to_change_to(&prod));
+        let dev = conn(Environment::Dev, false);
+        let dev_pinned = Connection {
+            ca_cert: Some("/x.pem".into()),
+            ..dev.clone()
+        };
+        assert!(!dev.needs_confirmation_to_change_to(&dev_pinned));
     }
 }

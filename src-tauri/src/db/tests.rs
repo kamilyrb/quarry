@@ -25,6 +25,7 @@ fn target() -> Option<(Connection, String)> {
         database: database.into(),
         user: user.into(),
         read_only: false,
+        ca_cert: None,
     };
     Some((conn, password.into()))
 }

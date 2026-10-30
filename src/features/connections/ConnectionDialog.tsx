@@ -28,6 +28,7 @@ interface Draft {
   database: string;
   user: string;
   readOnly: boolean;
+  caCert: string;
 }
 
 type TestState = { kind: "idle" } | { kind: "running" } | { kind: "ok"; info: SessionInfo } | { kind: "error"; message: string };
@@ -36,8 +37,8 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   const { workspace, setWorkspace, closeDialog, showSnack, revealGroup, selectConnection } = useApp();
   const existing = id ? workspace.connections.find((c) => c.id === id) ?? null : null;
   const [draft, setDraft] = useState<Draft>(() => existing
-    ? { ...existing, port: String(existing.port) }
-    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false });
+    ? { ...existing, port: String(existing.port), caCert: existing.caCert ?? "" }
+    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false, caCert: "" });
   // Uncontrolled, so the password never appears as a DOM attribute; read through the ref.
   const passwordRef = useRef<HTMLInputElement>(null);
   const password = () => passwordRef.current?.value || null;
@@ -94,6 +95,7 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     user: draft.user.trim(),
     // Prod is always read-only; the stored flag only matters for other environments.
     readOnly: draft.env === "prod" ? false : draft.readOnly,
+    caCert: draft.caCert.trim() || null,
   });
 
   const persist = async (conn: Connection, confirmation: string | null, pw: string | null) => {
@@ -235,6 +237,13 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
           <small>{t(prod ? "conn.readOnly.prodLocked" : "conn.readOnly.help")}</small>
         </div>
         <div className="note-box"><Icon name="lock" /><div>{t("conn.tls")}</div></div>
+        <div className="tf ca-field"><label htmlFor="c-ca">{t("conn.ca")}</label>
+          <input id="c-ca" value={draft.caCert} onChange={(e) => set("caCert", e.target.value)} placeholder={t("conn.ca.placeholder")} spellCheck={false} />
+          <button className="btn tonal" type="button"
+            onClick={() => void api.chooseCertificate().then((p) => { if (p) set("caCert", p); }, (e) => setError((e as ApiError).message))}>
+            <Icon name="folder_open" small />{t("conn.ca.choose")}</button>
+          <div className="help">{t("conn.ca.help")}</div>
+        </div>
         <div className="note-box"><Icon name="verified_user" /><div>
           <b>{t("conn.role.title")}</b> {t("conn.role.body")}{" "}
           <button className="linkish" onClick={() => setShowRoleSql((v) => !v)}>{t(showRoleSql ? "conn.role.hide" : "conn.role.show")}</button>

@@ -2,7 +2,7 @@
 
 Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
-## Durum (2026-10-24) — yeni oturum buradan devam eder
+## Durum (2026-10-30) — yeni oturum buradan devam eder
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
 - **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
@@ -60,14 +60,18 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **SSH tüneli** (ADR-0028): grubun bastion'ı üzerinden, sistem `ssh` ile bağlantı başına `ssh -W` (yerel port
   yok); BatchMode, StrictHostKeyChecking=yes, agent/X11 yönlendirmesi kapalı; tünelde de TLS zorunlu. Durum çubuğu
   sadece gerçekten tünelden geçen oturumda "via SSH" der. Gerçek bir bastion'la denenmedi (testler sahte ssh ile).
-- Testler: **117 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **84 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0028). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Özel CA ile TLS** (ADR-0029): bağlantı başına PEM dosyası (Safety sekmesi, native dosya seçici); seçilince sadece
+  o CA'lara güvenilir (sistem kökleri kapalı), host adı her zaman doğrulanır. CA değişikliği hedef değişikliği gibi:
+  korumalı bağlantıda ad yazılarak, saklı şifre yeni CA'ya taşınmaz. SSL'li gerçek bir sunucuyla denenmedi.
+- Testler: **120 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **85 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0029). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 1. Yapı sekmesi, yeni ağaç, ER diyagramı, kayıtlı sorgular, komut paleti, satır tahmini, export (native "Kaydet"
-   dialogu dahil), grid düzenleme, sayfalama ve SSH tüneli native uygulamada denenmedi (Health denendi). SSH tüneli
-   gerçek bir bastion'la denenmeli.
-2. Faz 2'nin geri kalanı (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+   dialogu dahil), grid düzenleme, sayfalama, SSH tüneli ve özel CA native uygulamada denenmedi (Health denendi).
+   SSH tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS) denenmeli.
+2. Faz 2'nin geri kalanı: XLSX export (kod imzalama ve dağıtım en sona alındı, "Son" bölümü).
+3. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
 **Çalışma notları (yeni oturum için):**
@@ -110,12 +114,10 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Sorgu geçmişi ✅, kayıtlı ve parametreli sorgular ✅ | 🟢 | Lokal SQLite (ADR-0018, ADR-0022) |
 | Komut paleti (⌘K) ✅ | 🟢 | ADR-0023 |
 | Export: CSV, JSON, SQL INSERT, Markdown ✅, XLSX | 🟢 | ADR-0025; XLSX ve sunucu tarafı tam export sonra |
-| SSH tüneli ✅, SSL (özel CA) | 🟡 | ADR-0028: sistem `ssh -W`; özel CA / client sertifikası henüz yok |
+| SSH tüneli ✅, SSL (özel CA) ✅ | 🟡 | ADR-0028: sistem `ssh -W`; ADR-0029: bağlantı başına CA (sabitleme). Client sertifikası (mTLS) henüz yok |
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |
 | Tahmini etkilenecek satır sayısı ✅ | 🟡 | ADR-0024; EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
-| Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
-| Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
 
 ## Faz 3: Akıllı özellikler
 
@@ -158,3 +160,13 @@ Metabase benzeri: sorgulardan grafik ve dashboard üretip uygulama içinde kulla
 | Otomatik yenileme ve sonuç cache'i | 🟡 | Prod'u yormamak için minimum yenileme aralığı |
 | Dashboard'ları dışa aktarma (PNG / PDF) ve paylaşma (dosya olarak) | 🟢 | |
 | Dashboard sorguları **her zaman read-only** çalışır | 🟢 | ADR-0004 katmanları aynen uygulanır; dashboard'dan yazma yok |
+
+## Son: Dağıtım (Apple / Windows hesapları gerektiren işler)
+
+Kamil'in kararı (2026-10-30): hesap ve dağıtım işleri en sona.
+
+| Özellik | Zorluk | Not |
+|---|---|---|
+| Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
+| Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
+

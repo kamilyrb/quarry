@@ -34,6 +34,7 @@ export const tauriApi: Api = {
   readAuditLog: (limit) => invoke("read_audit_log", { limit }),
   fetchPage: (connectionId, sql, offset, limit) => invoke("fetch_page", { connectionId, sql, offset, limit }),
   exportQuery: (connectionId, sql, format, header, fileName) => invoke("export_query", { connectionId, sql, format, header, fileName }),
+  chooseCertificate: () => invoke("choose_certificate"),
   exportToFile: (fileName, contents) => invoke("export_to_file", { fileName, contents }),
   listSavedQueries: () => invoke("list_saved_queries"),
   saveQuery: (query) => invoke("save_query", { query }),

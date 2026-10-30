@@ -12,6 +12,7 @@ fn conn(env: Environment) -> Connection {
         database: "app".into(),
         user: "kamil".into(),
         read_only: false,
+        ca_cert: None,
     }
 }
 
