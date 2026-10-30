@@ -123,6 +123,18 @@ export function ResultGrid({ columns, rows: loaded, edit, firstRow = 0 }: { colu
     estimateSize: () => ROW_HEIGHT,
     overscan: 20,
   });
+  // A row just added with "+ Row" is scrolled into view, with its first editable cell open.
+  const insertedCount = useRef(inserted.length);
+  useEffect(() => {
+    const added = inserted.length > insertedCount.current;
+    insertedCount.current = inserted.length;
+    if (!added) return;
+    const r = rows.length - 1;
+    virtualizer.scrollToIndex(r, { align: "end" });
+    const c = edit?.columns.findIndex(Boolean) ?? -1;
+    setSelected({ row: r, col: c >= 0 ? c : null });
+    if (c >= 0) startEdit(r, c);
+  }, [inserted.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const items = virtualizer.getVirtualItems();
   const top = items.length ? items[0].start : 0;
   const bottom = items.length ? virtualizer.getTotalSize() - items[items.length - 1].end : 0;
@@ -217,7 +229,12 @@ export function ResultGrid({ columns, rows: loaded, edit, firstRow = 0 }: { colu
                   const long = text.length > MAX_CELL_CHARS;
                   const on = selected?.row === r && selected.col === j;
                   if (editing && editing.row === r && editing.col === j) {
-                    const finish = (value: string | null) => { commit(r, j, value); setEditing(null); scroller.current?.focus(); };
+                    const finish = (value: string | null) => {
+                      // A new row's cell left empty stays DEFAULT rather than becoming ''.
+                      if (!(isNew(r) && pending === undefined && value === "")) commit(r, j, value);
+                      setEditing(null);
+                      scroller.current?.focus();
+                    };
                     return (
                       <td key={j} className="cell-edit">
                         <input autoFocus value={editing.text} aria-label={columns[j].name} onFocus={(e) => e.target.select()}
