@@ -11,6 +11,30 @@ export const HEADER = 30;
 export const ROW = 20;
 const CHAR = 7.4;
 const PAD = 28;
+const MAX_WIDTH = 420;
+
+const SHORT_TYPES: [RegExp, string][] = [
+  [/^timestamp(\(\d+\))? without time zone/, "timestamp$1"],
+  [/^timestamp(\(\d+\))? with time zone/, "timestamptz$1"],
+  [/^time(\(\d+\))? without time zone/, "time$1"],
+  [/^time(\(\d+\))? with time zone/, "timetz$1"],
+  [/^character varying/, "varchar"],
+  [/^character/, "char"],
+  [/^double precision/, "float8"],
+  [/^boolean/, "bool"],
+  [/^bit varying/, "varbit"],
+];
+
+/** `format_type` names as a box shows them: `timestamp without time zone` → `timestamp`, `character varying(80)` → `varchar(80)`. */
+export function shortType(type: string): string {
+  for (const [re, short] of SHORT_TYPES) if (re.test(type)) return type.replace(re, short);
+  return type;
+}
+
+/** Characters of a column name that fit next to its type in a box `width` wide; the rest is cut with "…". */
+export function nameRoom(width: number, type: string): number {
+  return Math.max(4, Math.floor((width - PAD) / CHAR) - shortType(type).length - 5);
+}
 
 export type ColumnMode = "all" | "keys";
 
@@ -99,9 +123,9 @@ export function buildDiagram(graph: SchemaGraph, tables: GraphTable[], mode: Col
 function sized(n: Omit<DiagramNode, "width" | "height">): DiagramNode {
   const longest = Math.max(
     n.label.length + 4,
-    ...n.columns.map((c) => c.name.length + c.type.length + 5),
+    ...n.columns.map((c) => c.name.length + shortType(c.type).length + 5),
     n.hidden ? 12 : 0,
   );
   const rows = n.columns.length + (n.hidden ? 1 : 0);
-  return { ...n, width: Math.min(360, Math.max(140, Math.round(longest * CHAR + PAD))), height: HEADER + rows * ROW + (rows ? 8 : 0) };
+  return { ...n, width: Math.min(MAX_WIDTH, Math.max(140, Math.round(longest * CHAR + PAD))), height: HEADER + rows * ROW + (rows ? 8 : 0) };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphTable, SchemaGraph } from "../../api";
-import { buildDiagram, MAX_COLUMNS, MAX_TABLES, selectTables } from "./graph";
+import { buildDiagram, MAX_COLUMNS, MAX_TABLES, nameRoom, selectTables, shortType } from "./graph";
 import { layout } from "./layout";
 
 const col = (name: string, extra: Partial<GraphTable["columns"][number]> = {}) =>
@@ -65,5 +65,17 @@ describe("ER diagram selection", () => {
     }
     expect(p.edges.every((e) => e.points.length >= 2)).toBe(true);
     expect(p.width).toBeGreaterThan(0);
+  });
+
+  it("shows short type names and leaves room for them", () => {
+    expect(shortType("timestamp without time zone")).toBe("timestamp");
+    expect(shortType("timestamp(3) with time zone")).toBe("timestamptz(3)");
+    expect(shortType("time with time zone")).toBe("timetz");
+    expect(shortType("character varying(255)")).toBe("varchar(255)");
+    expect(shortType("character varying[]")).toBe("varchar[]");
+    expect(shortType("character(2)")).toBe("char(2)");
+    expect(shortType("jsonb")).toBe("jsonb");
+    const room = nameRoom(420, "timestamp without time zone");
+    expect(room + "timestamp".length + 5).toBeLessThanOrEqual(Math.floor((420 - 28) / 7.4));
   });
 });

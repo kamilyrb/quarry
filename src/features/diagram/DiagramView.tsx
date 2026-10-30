@@ -5,7 +5,9 @@ import type { Connection, SchemaGraph } from "../../api";
 import { Icon } from "../../components/Icon";
 import { t } from "../../i18n";
 import { useApp } from "../../state/store";
-import { buildDiagram, HEADER, MAX_TABLES, ROW, selectTables, type ColumnMode } from "./graph";
+import { buildDiagram, HEADER, MAX_TABLES, nameRoom, ROW, selectTables, shortType, type ColumnMode } from "./graph";
+
+const clip = (s: string, room: number) => (s.length > room ? `${s.slice(0, room - 1)}…` : s);
 import { layout, type Placed } from "./layout";
 
 interface View { x: number; y: number; k: number }
@@ -169,9 +171,10 @@ function Diagram({ connection, graph, onRefresh }: { connection: Connection; gra
                   {n.columns.map((c, i) => (
                     <g key={c.name} transform={`translate(0,${HEADER + 6 + i * ROW})`}>
                       <text x={12} y={14} className="er-col" fill={c.primaryKey ? "#f2c94c" : c.foreignKey ? "var(--primary)" : "var(--on-surface)"}>
-                        {c.primaryKey ? "◆ " : c.foreignKey ? "→ " : "   "}{c.name}{c.notNull ? "" : "?"}
+                        {c.primaryKey ? "◆ " : c.foreignKey ? "→ " : "   "}{clip(c.name, nameRoom(n.width, c.type))}{c.notNull ? "" : "?"}
+                        <title>{`${c.name}${c.notNull ? "" : "?"} ${c.type}`}</title>
                       </text>
-                      <text x={n.width - 12} y={14} className="er-col" textAnchor="end" fill="var(--syn-fn)">{c.type}</text>
+                      <text x={n.width - 12} y={14} className="er-col" textAnchor="end" fill="var(--syn-fn)">{shortType(c.type)}</text>
                     </g>
                   ))}
                   {n.hidden > 0 && (
