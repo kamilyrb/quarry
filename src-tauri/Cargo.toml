@@ -35,6 +35,8 @@ tauri-plugin-dialog = "2"
 rust_xlsxwriter = { version = "0.102.0", features = ["constant_memory"] }
 rmcp = { version = "3.9.0", features = ["server", "transport-io", "macros"] }
 dirs = "7"
+hmac = "0.13"
+sha2 = "0.11"
 
 [profile.release]
 codegen-units = 1

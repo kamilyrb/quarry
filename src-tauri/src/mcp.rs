@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::db::ExecOptions;
-use crate::domain::{AiAccess, AiGrant, Connection, ai_grant_key};
+use crate::domain::{AI_GRANT_SECRET, AiAccess, AiGrant, Connection, ai_grant_key};
 use crate::driver::{Capability, Driver, Session};
 use crate::error::{AppError, AppResult};
 use crate::history::History;
@@ -153,6 +153,7 @@ impl QuarryMcp {
             .session(&args.connection, AiAccess::Read)
             .await
             .map_err(text)?;
+        refuse_server_files(session.connection(), &args.sql).map_err(text)?;
         let limit = args.limit.map_or(DEFAULT_LIMIT, |n| n as usize);
         let opts = ExecOptions {
             limit: Some(limit),
@@ -191,15 +192,20 @@ impl QuarryMcp {
         // is refused and the password never goes to a server the app did not save.
         let ssh = self.store.inherited_ssh(&conn.group)?;
         let grant = conn.ai_grant(ssh.as_deref());
-        let granted = self
-            .secrets
-            .get(&ai_grant_key(id))?
-            .and_then(|s| serde_json::from_str::<AiGrant>(&s).ok());
-        if granted.as_ref() != Some(&grant) {
-            return Err(AppError::Invalid(format!(
-                "'{}' is not granted to Claude Code as it is now; open its settings in Quarry and save it",
+        let refused = || {
+            AppError::Invalid(format!(
+                "'{}' is not granted to Claude Code as it is now; open its settings in Quarry and save it (with its password)",
                 conn.name
-            )));
+            ))
+        };
+        // The item is the grant and the password sealed with the app's key: a program that edited
+        // the file can add a keychain item, but cannot make this one without reading the key. The
+        // password is read last, so a claim in the file alone never touches it.
+        let secret = self.secrets.get(AI_GRANT_SECRET)?.ok_or_else(refused)?;
+        let sealed = self.secrets.get(&ai_grant_key(id))?.ok_or_else(refused)?;
+        let password = self.secrets.get(id)?.ok_or_else(refused)?;
+        if !grant.is_sealed_by(&sealed, &secret, id, &password) {
+            return Err(refused());
         }
         let key = (conn.clone(), grant);
         if let Some((opened_for, s)) = self.sessions.lock().await.get(id)
@@ -207,12 +213,6 @@ impl QuarryMcp {
         {
             return Ok(s.clone());
         }
-        let password = self.secrets.get(id)?.ok_or_else(|| {
-            AppError::Invalid(format!(
-                "no saved password for '{}'; connect once in Quarry",
-                conn.name
-            ))
-        })?;
         // Read-only even for local and dev connections: the MCP server never writes (ADR-0034).
         let read_only = Connection {
             read_only: true,
@@ -226,6 +226,56 @@ impl QuarryMcp {
             .await
             .insert(id.to_string(), (key, session.clone()));
         Ok(session)
+    }
+}
+
+/// Built-in functions that read the database server's own files or large objects. They are reads,
+/// so the read-only layers allow them, but a privileged role would hand the model `pg_hba.conf` or a
+/// key file. Matched by name, in any schema; a user function wrapping one is not seen (ADR-0034).
+const SERVER_FILE_FUNCTIONS: [&str; 19] = [
+    "pg_read_file",
+    "pg_read_file_old",
+    "pg_hba_file_rules",
+    "pg_show_all_file_settings",
+    "pg_ident_file_mappings",
+    "pg_logdir_ls",
+    "pg_read_binary_file",
+    "pg_ls_dir",
+    "pg_ls_logdir",
+    "pg_ls_waldir",
+    "pg_ls_tmpdir",
+    "pg_ls_archive_statusdir",
+    "pg_ls_logicalmapdir",
+    "pg_ls_logicalsnapdir",
+    "pg_ls_replslotdir",
+    "pg_ls_summariesdir",
+    "pg_stat_file",
+    "pg_current_logfile",
+    "lo_get",
+];
+
+fn refuse_server_files(conn: &Connection, sql: &str) -> AppResult<()> {
+    // Unparseable SQL is refused by the session itself (fail closed); nothing to name here.
+    let Ok(statements) = crate::driver::classify(conn.engine, sql) else {
+        return Ok(());
+    };
+    // The views over the same functions name no function in the statement.
+    const VIEWS: [&str; 3] = [
+        "pg_hba_file_rules",
+        "pg_file_settings",
+        "pg_ident_file_mappings",
+    ];
+    match statements
+        .iter()
+        .flat_map(|s| s.functions.iter().chain(&s.relations))
+        .find(|f| {
+            let name = f.to_lowercase();
+            SERVER_FILE_FUNCTIONS.contains(&name.as_str()) || VIEWS.contains(&name.as_str())
+        }) {
+        Some(f) => Err(AppError::Invalid(format!(
+            "{f} reads the database server's files and is not available to Claude Code"
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -341,9 +391,10 @@ mod tests {
         /// What saving `conn` in the app stores: its password and its grant.
         fn granted(&self, conn: &Connection, password: &str) {
             self.put(conn.id.clone(), password.into());
+            self.put(AI_GRANT_SECRET.into(), "app-key".into());
             self.put(
                 ai_grant_key(&conn.id),
-                serde_json::to_string(&conn.ai_grant(None)).unwrap(),
+                conn.ai_grant(None).seal("app-key", &conn.id, password),
             );
         }
     }
@@ -465,6 +516,12 @@ mod tests {
             ("dev", "CREATE TABLE quarry_mcp_x (a int)"),
             ("dev", "DELETE FROM public.users"),
             ("dev", "SELECT nextval('quarry_mcp_missing')"),
+            ("dev", "SELECT pg_read_file('/etc/hosts')"),
+            ("dev", "SELECT * FROM pg_catalog.PG_LS_DIR('.') d"),
+            ("dev", "SELECT (SELECT pg_stat_file('postgresql.conf'))"),
+            ("dev", "SELECT * FROM pg_hba_file_rules()"),
+            ("dev", "TABLE pg_catalog.pg_hba_file_rules"),
+            ("dev", "SELECT name FROM \"pg_file_settings\" s"),
             ("dev", "SET default_transaction_read_only = off"),
             ("prod", "SELECT 1; DELETE FROM public.users"),
             ("schema", "SELECT 1"),
@@ -485,6 +542,21 @@ mod tests {
             .await
             .is_err()
         );
+        // A keychain item made without the password (creating one needs no approval) grants nothing.
+        let forged = with("ungranted", Environment::Dev, AiAccess::Read);
+        secrets.put(forged.id.clone(), password.clone());
+        secrets.put(
+            ai_grant_key("ungranted"),
+            serde_json::to_string(&forged.ai_grant(None)).unwrap(),
+        );
+        assert!(mcp.run_query(query("ungranted", "SELECT 1")).await.is_err());
+        secrets.put(
+            ai_grant_key("ungranted"),
+            forged
+                .ai_grant(None)
+                .seal("guessed-key", "ungranted", &password),
+        );
+        assert!(mcp.run_query(query("ungranted", "SELECT 1")).await.is_err());
         // A level lowered in the app applies to the next call, without a restart.
         store
             .upsert_connection(with("dev", Environment::Dev, AiAccess::Schema))

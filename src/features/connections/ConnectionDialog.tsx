@@ -131,7 +131,9 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
       api.getWorkspace().then(setWorkspace, () => {});
       if (err.code === "confirmation_required" && confirmation === null) {
         // The backend is the authority; ask even if the local rule did not.
-        setConfirm({ conn, changes: changesFor(conn), password: pw });
+        // With no local reason it is AI access the keychain does not confirm (ADR-0034): say so.
+        const changes = changesFor(conn);
+        setConfirm({ conn, changes: !changes.length && (conn.aiAccess ?? "off") !== "off" ? ["ai-access"] : changes, password: pw });
       } else {
         setError(err.message ?? String(e));
       }

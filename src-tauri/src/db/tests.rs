@@ -55,6 +55,7 @@ fn as_read(sql: &str) -> Statement {
         end: sql.len(),
         functions: vec![],
         operators: vec![],
+        relations: vec![],
         types: vec![],
         copy_stdio: false,
         sensitive: false,

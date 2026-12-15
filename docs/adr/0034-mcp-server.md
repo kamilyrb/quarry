@@ -32,13 +32,24 @@ kabul edilmez (CLAUDE.md: diskte düz metin şifre yasak).
    serbest.
 3. **İzin keychain'de, dosyada değil.** Workspace dosyasını kullanıcı olarak çalışan her şey düzenleyebilir, Claude
    Code da (db-safety-reviewer). Dosyaya güvenmek, prod'un seviyesinin ad yazılmadan yükseltilmesine ya da aynı
-   id'nin başka bir host'a yöneltilip saklı şifrenin oraya gönderilmesine izin verirdi. Bu yüzden uygulama her
-   kaydetmede keychain'e `ai-grant:<id>` öğesini yazar: seviye, ortam, host, port, kullanıcı, veritabanı, CA dosyası
-   ve grubun bastion'ı (`AiGrant`); seviye `off` olunca ve bağlantı silinince öğe silinir. MCP her çağrıda dosyadaki
-   bağlantıdan aynı yapıyı kurar ve keychain'deki ile **birebir aynı değilse reddeder** ("Quarry'de açıp
-   kaydedin"). Keychain öğesi uygulamanın erişim listesiyle korunur; başka bir programın onu değiştirmesi ya da
-   silmesi macOS onayı gerektirir. MCP workspace dosyasına ve keychain'e **asla yazmaz**. Grubun bastion'ı
-   değişirse izin geçersiz olur; bağlantı uygulamada yeniden kaydedilene kadar MCP onu kullanmaz.
+   id'nin başka bir host'a yöneltilip saklı şifrenin oraya gönderilmesine izin verirdi. Bu yüzden izin keychain'de
+   durur ve **mühürlüdür** (2026-12-15, db-safety-reviewer bulguları üzerine):
+   - `AiGrant`: seviye, motor, ortam, host, port, kullanıcı, veritabanı, CA dosyası ve grubun bastion'ı.
+   - Keychain öğesi `ai-grant:<id>` izin metnini değil, mührünü tutar: `HMAC-SHA256(anahtar, etiket ‖ id ‖ şifre ‖ izin)`.
+     Anahtar, uygulamanın ilk izinde ürettiği rastgele değerdir (keychain öğesi `ai-grant-secret`). Sebep: keychain
+     erişim listesi **var olan** öğeyi korur, yeni öğe oluşturmak onay istemez; düz metin izin, AI erişimi kapalı bir
+     bağlantı için dışarıdan üretilebilirdi. Anahtar okunamadan mühür üretilemez, şifre tahmini de denenemez; şifre
+     mesajın içinde olduğu için şifresi değişen ya da silinen bağlantının izni de düşer.
+   - Uygulama mührü her kaydetmede ve şifre değişiminde yeniler; önce eski mühür silinir (silinemezse geçersiz bir
+     değerle ezilir), en son yenisi yazılır. Seviye `off` ise, saklı şifre yoksa ya da bağlantı silindiyse mühür yoktur.
+   - MCP her çağrıda dosyadaki bağlantıdan izni kurar, anahtarı, mührü ve en son şifreyi okur; mühür tutmuyorsa
+     reddeder ("Quarry'de açıp kaydedin"). MCP workspace dosyasına ve keychain'e **asla yazmaz**.
+   - **Dosyadaki seviye tek başına bir şey ifade etmez.** Uygulama da kaydederken "önceki" seviyeyi mühürden
+     doğrular; mührü tutmayan seviye `off` sayılır. Böylece dışarıdan `read` yazılmış bir dosyayı kaydetmek, hangi
+     ortamda olursa olsun ad yazdırır ve audit'e `off → read` olarak geçer.
+   - Sonuç: grubun bastion'ı ya da bağlantının şifresi değişirse izin düşer; AI erişimi açık bağlantı uygulamada
+     (şifresiyle) yeniden kaydedilene kadar MCP onu kullanmaz. Şifresiz kaydedilen bağlantının izni olmaz.
+   - `ai-grant` ile başlayan bağlantı id'leri reddedilir (id keychain hesabıdır; öğe şifre diye gönderilmesin).
 4. **Araçlar.** Sadece workspace'teki bağlantı id'lerini kabul ederler; host, kullanıcı ya da şifre parametresi
    yoktur, böylece model başka bir sunucuya bağlanamaz.
    - `list_connections`: AI erişimi `off` olmayan bağlantılar (ad, veritabanı, ortam etiketi, erişim seviyesi).
@@ -89,18 +100,22 @@ kabul edilmez (CLAUDE.md: diskte düz metin şifre yasak).
     olduğu için burada yazılıyor.
   - Audit `ai-access` olayı kaydetmeden önce yazıldığı için, kaydetme sonradan başarısız olursa (ör. keychain) log
     olmamış bir değişikliği gösterebilir (güvenli tarafta hata).
-  - **Açık bulgular (db-safety-reviewer, 2026-12-15; karar bekliyor):**
-    - *İzin sahte üretilebilir olabilir (doğrulanmadı).* macOS keychain erişim listesi var olan öğeyi korur; yeni
-      öğe oluşturmak onay istemez. AI erişimi `off` olan bağlantının `ai-grant:<id>` öğesi yoktur, dolayısıyla
-      kullanıcı olarak çalışan bir program öğeyi kendisi oluşturup workspace dosyasını ona uydurabilir; 3. maddedeki
-      "macOS onayı gerektirir" cümlesi bu durumu kapsamıyor. Önerilen çözüm: izni şifreyle imzalamak
-      (`HMAC(şifre, izin)`) ya da şifreyle aynı keychain öğesinde tutmak. Gerçek keychain'de elle denenmeli.
-    - *Dışarıdan değiştirilmiş dosya, uygulamada "Kaydet" ile aklanır.* Onay ve audit "önceki" seviyeyi dosyadan
-      okuyor; dosyada `read` yazılmışsa kaydetme ad yazdırmaz ve audit yazmaz. Çözüm: kaydetmede önceki seviyeyi
-      keychain'deki izinle karşılaştırmak, uyuşmuyorsa `off` saymak.
-    - *Yetkili rolle sunucu dosyaları okunabilir* (`pg_read_file`, `pg_ls_dir` okuma sayılır) ve sonuç modele gider.
-      Çözüm: MCP oturumunda bu fonksiyonları reddetmek ya da superuser rolde `read` seviyesini reddetmek.
-    - Küçükler: MCP süreci silinen / `off` yapılan bağlantının boştaki oturumunu kapatmıyor; bağlantı id'sinde `:`
-      reddedilmiyor; izin CA dosyasının yolunu tutar, içeriğini değil.
+  - **Sunucu dosyaları:** `run_query`, sunucunun kendi dosyalarını okuyan yerleşik fonksiyonları ve view'ları
+    reddeder (`pg_read_file`, `pg_ls_dir`, `pg_stat_file`, `pg_hba_file_rules`, `pg_file_settings`, `lo_get`…;
+    liste `mcp.rs` içinde). Adla eşleşir: bunları saran kullanıcı fonksiyonu görülmez. Yetkili bir rol katalogdaki
+    sırları da okuyabilir (`pg_authid`, `pg_user_mappings`); doğru cevap AI erişimini superuser olmayan bir rolle vermek.
+  - **Kalan riskler (2026-12-15):**
+    - **Önceden yerleştirilmiş keychain öğeleri (orta, düzeltilmedi, gerçek keychain'de denenmedi).** Uygulama var
+      olan öğeyi benimser. Mühür anahtarı ilk izinde üretilir; ondan **önce** `ai-grant-secret` öğesini oluşturan bir
+      program anahtarı bilir, şifresi saklı olmayan bir bağlantıya şifre ve mühür de yerleştirip izin üretebilir
+      (şifreli sunucuda işe yaramaz, trust / peer kimlik doğrulamada yarar). Aynı şekilde şifresi olmayan bir
+      bağlantının öğesini önceden oluşturan program, kullanıcının sonra girdiği şifreyi okuyabilir (MCP'den eski bir
+      açık). Önerilen çözüm: `Keychain::set` önce silip sonra yazsın, anahtar uygulama açılışında üretilsin; gerçek
+      keychain'de denenmeden yapılmadı.
+    - Gerçek macOS keychain davranışı (erişim listesi istemleri, varsayılan keychain'in değiştirilmesi) elle
+      denenmedi. Windows / Linux'ta her kullanıcı programı tüm öğeleri okuyabilir; mühür orada bir şey katmaz.
+    - İzin CA dosyasının yolunu ve bastion'ın ssh takma adını tutar, içeriklerini değil.
+    - Bağlantı diyaloğu seviyeyi dosyadan doldurur; doğrulanmamış seviye diyalogda görünür, kaydetmede ad istenir.
+    - MCP süreci silinen / `off` yapılan bağlantının boştaki oturumunu kapatmaz (yeni çağrı yine reddedilir).
 - Takip edilmesi gerekenler: History'de MCP filtresi; reddedilen MCP çağrılarının kaydı; `.app` paketine
   binary; isteğe bağlı şirket sözlüğü (şimdilik proje `CLAUDE.md` dosyası yeterli); uygulama içi "Ask" paneli.

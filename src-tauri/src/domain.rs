@@ -64,6 +64,9 @@ pub struct Connection {
     pub ai_access: AiAccess,
 }
 
+/// Keychain account of the random key the app seals grants with (ADR-0034).
+pub const AI_GRANT_SECRET: &str = "ai-grant-secret";
+
 /// Keychain account of a connection's [`AiGrant`]; the password uses the bare id.
 pub fn ai_grant_key(connection_id: &str) -> String {
     format!("ai-grant:{connection_id}")
@@ -85,6 +88,51 @@ pub struct AiGrant {
     pub ca_cert: Option<String>,
     /// The group's bastion the connection goes through.
     pub ssh: Option<String>,
+}
+
+impl AiGrant {
+    /// The keychain item for this grant: an HMAC of it and the connection's password, keyed with
+    /// the app's random `key`. Creating a keychain item needs no approval, reading one does: a
+    /// program running as the user cannot make an item that matches a file it edited, and without
+    /// the key it cannot test password guesses against a seal either (ADR-0034).
+    pub fn seal(&self, key: &str, connection_id: &str, password: &str) -> String {
+        use hmac::{Hmac, KeyInit, Mac};
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes())
+            .expect("HMAC takes a key of any length");
+        // The id is part of the message: a seal cannot be copied to another connection. Bump the
+        // label when the grant's fields change.
+        mac.update(b"quarry-ai-grant-v2\n");
+        mac.update(connection_id.as_bytes());
+        mac.update(format!("\n{}\n", password.len()).as_bytes());
+        mac.update(password.as_bytes());
+        mac.update(
+            serde_json::to_string(self)
+                .expect("a grant is plain data")
+                .as_bytes(),
+        );
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Whether `sealed` (the keychain item) is this grant's seal. Compared without an early exit.
+    pub fn is_sealed_by(
+        &self,
+        sealed: &str,
+        key: &str,
+        connection_id: &str,
+        password: &str,
+    ) -> bool {
+        let expected = self.seal(key, connection_id, password);
+        expected.len() == sealed.len()
+            && expected
+                .bytes()
+                .zip(sealed.bytes())
+                .fold(0, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    }
 }
 
 /// Ordered: each level allows everything the one before it does.
@@ -261,6 +309,34 @@ mod tests {
         // An engine this build does not know is refused, not opened as PostgreSQL.
         let unknown = old.replace(r#""id":"c","#, r#""id":"c","engine":"oracle","#);
         assert!(serde_json::from_str::<Connection>(&unknown).is_err());
+    }
+
+    #[test]
+    fn a_grant_seal_needs_the_password_and_fits_one_connection_and_one_grant() {
+        let read = Connection {
+            ai_access: AiAccess::Read,
+            ..conn(Environment::Prod, false)
+        };
+        let grant = read.ai_grant(None);
+        let seal = grant.seal("k", "c", "pw");
+        assert!(grant.is_sealed_by(&seal, "k", "c", "pw"));
+        assert!(!grant.is_sealed_by(&seal, "other-key", "c", "pw"));
+        assert!(!grant.is_sealed_by(&seal, "k", "c", "other-pw"));
+        assert!(!grant.is_sealed_by(&seal, "k", "other-id", "pw"));
+        assert!(
+            !read
+                .ai_grant(Some("bastion"))
+                .is_sealed_by(&seal, "k", "c", "pw")
+        );
+        let moved = Connection {
+            host: "127.0.0.1".into(),
+            ..read
+        };
+        assert!(!moved.ai_grant(None).is_sealed_by(&seal, "k", "c", "pw"));
+        // What a forger without the password can write: the grant itself, or nothing useful.
+        let plain = serde_json::to_string(&grant).unwrap();
+        assert!(!grant.is_sealed_by(&plain, "k", "c", "pw"));
+        assert!(!grant.is_sealed_by("", "k", "c", "pw"));
     }
 
     #[test]

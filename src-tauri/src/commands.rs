@@ -11,7 +11,9 @@ use crate::db::{
     ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, ExportFormat,
     ExportSummary, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree, SessionInfo,
 };
-use crate::domain::{AiAccess, Connection, Engine, Group, Workspace, ai_grant_key};
+use crate::domain::{
+    AI_GRANT_SECRET, AiAccess, Connection, Engine, Group, Workspace, ai_grant_key,
+};
 use crate::driver::{self, Capability, Driver, EngineInfo, Session, Sessions};
 use crate::error::{AppError, AppResult};
 use crate::history::{History, HistoryEntry, SavedQuery, SavedQueryInput};
@@ -41,7 +43,7 @@ pub async fn upsert_connection(
     password: Option<String>,
 ) -> AppResult<Workspace> {
     let saved = connection.clone();
-    record_ai_access(&store, &audit, &connection, None)?;
+    record_ai_access(&store, &**secrets, &audit, &connection, None)?;
     let (ws, closed) =
         save_connection(&store, &**secrets, &sessions, connection, None, password).await?;
     record_end_of_unlock(&audit, closed);
@@ -64,7 +66,7 @@ pub async fn confirm_connection_change(
     password: Option<String>,
 ) -> AppResult<Workspace> {
     let saved = connection.clone();
-    record_ai_access(&store, &audit, &connection, Some(&confirmation))?;
+    record_ai_access(&store, &**secrets, &audit, &connection, Some(&confirmation))?;
     let (ws, closed) = save_connection(
         &store,
         &**secrets,
@@ -83,16 +85,22 @@ pub async fn confirm_connection_change(
 /// save the typed name would refuse is not recorded.
 fn record_ai_access(
     store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
     audit: &AuditLog,
     next: &Connection,
     confirmation: Option<&str>,
 ) -> AppResult<()> {
     let (from, raised, refused) = match store.connection(&next.id) {
-        Ok(p) => (
-            p.ai_access,
-            p.ai_exposure_raised(next),
-            p.needs_confirmation_to_change_to(next) && confirmation != Some(p.name.as_str()),
-        ),
+        Ok(p) => {
+            let unconfirmed = unconfirmed_raise(store, secrets, &p, next);
+            let p = as_granted(store, secrets, p);
+            (
+                p.ai_access,
+                p.ai_exposure_raised(next),
+                (unconfirmed || p.needs_confirmation_to_change_to(next))
+                    && confirmation != Some(p.name.as_str()),
+            )
+        }
         Err(_) => (
             AiAccess::Off,
             false,
@@ -111,22 +119,87 @@ fn record_ai_access(
     )
 }
 
-/// The MCP server only uses a connection whose file still matches this keychain item (ADR-0034).
-/// Written on every save, so a changed target or bastion needs the app; removed when access is off.
+/// The MCP server only uses a connection whose file still matches this keychain item (ADR-0034):
+/// the grant sealed with the connection's password. Written on every save and password change, so a
+/// changed target, bastion or password needs the app; removed when access is off or no password is
+/// stored (the MCP server cannot connect without one anyway).
 fn store_ai_grant(
     store: &WorkspaceStore,
     secrets: &dyn SecretStore,
     conn: &Connection,
 ) -> AppResult<()> {
-    let key = ai_grant_key(&conn.id);
     if conn.ai_access == AiAccess::Off {
-        return secrets.delete(&key);
+        return revoke_ai_grant(secrets, &conn.id);
     }
+    let Some(password) = secrets.get(&conn.id)? else {
+        return revoke_ai_grant(secrets, &conn.id);
+    };
+    let secret = match secrets.get(AI_GRANT_SECRET)? {
+        Some(s) => s,
+        None => {
+            // Two v4 UUIDs: 244 random bits from the OS.
+            let s = format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            );
+            secrets.set(AI_GRANT_SECRET, &s)?;
+            s
+        }
+    };
     let ssh = store.inherited_ssh(&conn.group)?;
     secrets.set(
-        &key,
-        &serde_json::to_string(&conn.ai_grant(ssh.as_deref()))?,
+        &ai_grant_key(&conn.id),
+        &conn
+            .ai_grant(ssh.as_deref())
+            .seal(&secret, &conn.id, &password),
     )
+}
+
+/// Removes a grant; if the keychain refuses, overwrites it with something that never verifies.
+fn revoke_ai_grant(secrets: &dyn SecretStore, id: &str) -> AppResult<()> {
+    let key = ai_grant_key(id);
+    secrets.delete(&key).or_else(|_| secrets.set(&key, ""))
+}
+
+/// Saving `next` would keep or raise an AI access level that only the file claims. On any
+/// environment: the dialog was filled from the file, so the user did not pick it.
+fn unconfirmed_raise(
+    store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
+    stored: &Connection,
+    next: &Connection,
+) -> bool {
+    let granted = as_granted(store, secrets, stored.clone()).ai_access;
+    stored.ai_access != granted && next.ai_access > granted
+}
+
+/// `stored` as the app last granted it: the workspace file can be edited by anything running as
+/// the user, so an AI access level the keychain does not confirm counts as off. Saving over it then
+/// needs the typed name and is audited like any other raise (ADR-0034).
+fn as_granted(store: &WorkspaceStore, secrets: &dyn SecretStore, stored: Connection) -> Connection {
+    if stored.ai_access == AiAccess::Off {
+        return stored;
+    }
+    let confirmed = (|| {
+        let secret = secrets.get(AI_GRANT_SECRET).ok()??;
+        let sealed = secrets.get(&ai_grant_key(&stored.id)).ok()??;
+        let password = secrets.get(&stored.id).ok()??;
+        let ssh = store.inherited_ssh(&stored.group).ok()?;
+        stored
+            .ai_grant(ssh.as_deref())
+            .is_sealed_by(&sealed, &secret, &stored.id, &password)
+            .then_some(())
+    })()
+    .is_some();
+    if confirmed {
+        stored
+    } else {
+        Connection {
+            ai_access: AiAccess::Off,
+            ..stored
+        }
+    }
 }
 
 /// A connection relabelled staging or production must not leave clear text in the history.
@@ -174,8 +247,8 @@ async fn remove_connection(
     on_closed(sessions.close(id).await);
     // No orphaned password. The connection is already gone, so a keychain failure (e.g. a denied prompt)
     // does not undo the deletion; the entry stays under a random id nothing will reuse.
-    for key in [id.to_string(), ai_grant_key(id)] {
-        if let Err(e) = secrets.delete(&key) {
+    for gone in [secrets.delete(id), revoke_ai_grant(secrets, id)] {
+        if let Err(e) = gone {
             eprintln!("quarry: could not remove a keychain item of a deleted connection: {e}");
         }
     }
@@ -214,13 +287,27 @@ async fn save_connection(
     // Close first: no statement may run on the old session once the new settings are saved.
     let closed = sessions.close(&id).await;
     let saved = connection.clone();
+    // The store compares with the file; an AI access level only the file claims is not a level the
+    // user gave (ADR-0034), so the name is asked for here as if it were being raised from off.
+    if let Ok(stored) = store.connection(&id) {
+        let unconfirmed = unconfirmed_raise(store, secrets, &stored, &connection);
+        let granted = as_granted(store, secrets, stored);
+        if (unconfirmed || granted.needs_confirmation_to_change_to(&connection))
+            && confirmation != Some(granted.name.as_str())
+        {
+            return Err(AppError::ConfirmationRequired(format!(
+                "changing '{}' needs a typed confirmation of its name",
+                granted.name
+            )));
+        }
+    }
     let ws = match confirmation {
         None => store.upsert_connection(connection)?,
         Some(c) => store.confirm_connection_change(connection, c)?,
     };
-    // Right after the file, before the password: a failed password write must not leave a grant
-    // for settings that are no longer saved (ADR-0034).
-    store_ai_grant(store, secrets, &saved)?;
+    // The old grant goes right after the file, before the password: whatever fails below, no grant
+    // is left for settings or a password that are no longer the saved ones (ADR-0034).
+    revoke_ai_grant(secrets, &id)?;
     match password {
         Some(p) => {
             if let Err(e) = secrets.set(&id, &p) {
@@ -233,6 +320,8 @@ async fn save_connection(
         None if target_changed => secrets.delete(&id)?,
         None => {}
     }
+    // Last: the grant is sealed with the password that is stored now.
+    store_ai_grant(store, secrets, &saved)?;
     Ok((ws, closed))
 }
 
@@ -251,11 +340,25 @@ pub fn set_password(
     connection_id: String,
     password: Option<String>,
 ) -> AppResult<()> {
-    store.connection(&connection_id)?;
+    set_password_for(&store, &**secrets, &connection_id, password)
+}
+
+fn set_password_for(
+    store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
+    connection_id: &str,
+    password: Option<String>,
+) -> AppResult<()> {
+    let conn = store.connection(connection_id)?;
+    // The grant is sealed with the password: it is renewed only for a level the app itself granted.
+    // Without a stored password there is no grant; the connection's dialog gives one on save.
+    let granted = as_granted(store, secrets, conn);
+    revoke_ai_grant(secrets, connection_id)?;
     match password {
-        Some(p) => secrets.set(&connection_id, &p),
-        None => secrets.delete(&connection_id),
+        Some(p) => secrets.set(connection_id, &p)?,
+        None => secrets.delete(connection_id)?,
     }
+    store_ai_grant(store, secrets, &granted)
 }
 
 /// Opens a session. The read-only mode comes from the stored connection, never from the caller.
@@ -1073,6 +1176,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ai_access_only_the_file_claims_is_saved_like_a_raise() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            prod.clone(),
+            None,
+            Some("pw".into()),
+        )
+        .await
+        .unwrap();
+        // Edited behind the app's back: the file says read, the keychain has no grant.
+        let claimed = Connection {
+            ai_access: AiAccess::Read,
+            ..prod.clone()
+        };
+        let mut ws = store.load().unwrap();
+        ws.connections[0] = claimed.clone();
+        store.save(&ws).unwrap();
+        assert_eq!(
+            as_granted(&store, &secrets, claimed.clone()).ai_access,
+            AiAccess::Off
+        );
+        // Saving it unchanged in the app is a raise from off: it needs the name, and gives no grant.
+        let err = save_connection(&store, &secrets, &sessions, claimed.clone(), None, None).await;
+        assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
+        assert_eq!(secrets.get(&ai_grant_key("p")).unwrap(), None);
+        // A forged item does not make the claim a grant either, nor does entering the password.
+        secrets
+            .set(
+                &ai_grant_key("p"),
+                &serde_json::to_string(&claimed.ai_grant(None)).unwrap(),
+            )
+            .unwrap();
+        let err = save_connection(&store, &secrets, &sessions, claimed.clone(), None, None).await;
+        assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
+        set_password_for(&store, &secrets, "p", Some("pw".into())).unwrap();
+        assert_eq!(secrets.get(&ai_grant_key("p")).unwrap(), None);
+        // The same on a connection nothing protects: raising from what was granted needs the name.
+        let dev = Connection {
+            id: "d".into(),
+            name: "dev".into(),
+            env: Environment::Dev,
+            read_only: false,
+            ..prod.clone()
+        };
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            dev.clone(),
+            None,
+            Some("pw".into()),
+        )
+        .await
+        .unwrap();
+        let dev_claimed = Connection {
+            ai_access: AiAccess::Read,
+            ..dev
+        };
+        let mut ws = store.load().unwrap();
+        ws.connections[1] = dev_claimed.clone();
+        store.save(&ws).unwrap();
+        let err = save_connection(&store, &secrets, &sessions, dev_claimed, None, None).await;
+        assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
+        // With the name it is granted, and from then on the level is the app's own.
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            claimed.clone(),
+            Some("payments"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            as_granted(&store, &secrets, claimed.clone()).ai_access,
+            AiAccess::Read
+        );
+        save_connection(&store, &secrets, &sessions, claimed, None, None)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
     async fn saving_writes_the_ai_grant_and_off_or_deleting_removes_it() {
         let (store, dir, prod) = setup();
         let secrets = MemorySecrets::default();
@@ -1091,11 +1284,31 @@ mod tests {
         )
         .await
         .unwrap();
-        store_ai_grant(&store, &secrets, &granted).unwrap();
         let key = ai_grant_key("p");
-        let stored: crate::domain::AiGrant =
-            serde_json::from_str(&secrets.get(&key).unwrap().unwrap()).unwrap();
-        assert_eq!(stored, granted.ai_grant(None));
+        assert_eq!(
+            secrets.get(&key).unwrap(),
+            None,
+            "no password, nothing to seal the grant with"
+        );
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            granted.clone(),
+            Some("payments"),
+            Some("pw".into()),
+        )
+        .await
+        .unwrap();
+        let secret = secrets.get(AI_GRANT_SECRET).unwrap().unwrap();
+        let sealed = secrets.get(&key).unwrap().unwrap();
+        let grant = granted.ai_grant(None);
+        assert!(grant.is_sealed_by(&sealed, &secret, "p", "pw"));
+        // A new password renews the seal; the old one no longer fits.
+        set_password_for(&store, &secrets, "p", Some("pw2".into())).unwrap();
+        let resealed = secrets.get(&key).unwrap().unwrap();
+        assert!(grant.is_sealed_by(&resealed, &secret, "p", "pw2"));
+        assert!(!grant.is_sealed_by(&sealed, &secret, "p", "pw2"));
         let off = Connection {
             ai_access: AiAccess::Off,
             ..granted.clone()

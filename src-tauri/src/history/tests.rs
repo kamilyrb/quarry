@@ -27,6 +27,7 @@ fn ok(kind: StatementKind, rows: u64) -> AppResult<QueryResult> {
             end: 0,
             functions: vec![],
             operators: vec![],
+            relations: vec![],
             types: vec![],
             copy_stdio: false,
             sensitive: false,

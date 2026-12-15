@@ -46,6 +46,9 @@ pub struct Statement {
     pub functions: Vec<String>,
     #[serde(skip)]
     pub operators: Vec<String>,
+    /// Unqualified names of the tables and views the statement names.
+    #[serde(skip)]
+    pub relations: Vec<String>,
     /// Type names the statement casts to (user casts and domain checks can run functions).
     #[serde(skip)]
     pub types: Vec<String>,
@@ -150,6 +153,7 @@ fn classify_raw(sql: &str, raw: &RawStmt) -> Result<Statement, ClassifyError> {
         end,
         functions: found.functions,
         operators: found.operators,
+        relations: found.relations,
         types: found.types,
         copy_stdio: matches!(node, NodeEnum::CopyStmt(c) if !c.is_program && c.filename.is_empty()),
         sensitive: secret_function
@@ -261,6 +265,7 @@ struct Nested {
     side_effect_function: bool,
     functions: Vec<String>,
     operators: Vec<String>,
+    relations: Vec<String>,
     types: Vec<String>,
 }
 
@@ -315,6 +320,9 @@ fn walk(v: &Value, found: &mut Nested) {
                     // referenced name as a possible function; this over-approximates.
                     "ColumnRef" => found.functions.extend(string_names(&child["fields"])),
                     "AIndirection" => found.functions.extend(string_names(&child["indirection"])),
+                    "RangeVar" => found
+                        .relations
+                        .extend(child["relname"].as_str().map(str::to_owned)),
                     "TypeCast" => {
                         if let Some(name) = last_name(&child["type_name"]["names"]) {
                             found.types.push(name.to_owned());

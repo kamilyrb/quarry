@@ -110,6 +110,8 @@ impl WorkspaceStore {
         id: &str,
         confirmation: Option<&str>,
     ) -> AppResult<(Workspace, Connection)> {
+        // The caller removes the keychain items of this id.
+        reserved_id(id)?;
         let mut ws = self.load()?;
         let i = ws
             .connections
@@ -175,12 +177,25 @@ impl WorkspaceStore {
     }
 
     pub fn connection(&self, id: &str) -> AppResult<Connection> {
+        // Also here: a file edited by hand is not validated when it is read.
+        reserved_id(id)?;
         self.load()?
             .connections
             .into_iter()
             .find(|c| c.id == id)
             .ok_or_else(|| AppError::Invalid(format!("unknown connection {id}")))
     }
+}
+
+/// Connection ids are keychain accounts: one named like a grant item would have that item sent to
+/// its host as a password (ADR-0034).
+fn reserved_id(id: &str) -> AppResult<()> {
+    if id.to_lowercase().starts_with("ai-grant") {
+        return Err(AppError::Invalid(format!(
+            "'{id}' cannot be a connection id"
+        )));
+    }
+    Ok(())
 }
 
 fn validate(ws: &Workspace) -> AppResult<()> {
@@ -221,6 +236,7 @@ fn validate(ws: &Workspace) -> AppResult<()> {
     // one connection.
     let mut names = std::collections::HashSet::new();
     for c in &ws.connections {
+        reserved_id(&c.id)?;
         if c.name.trim().is_empty() {
             return Err(AppError::Invalid(format!(
                 "connection '{}' has no name",

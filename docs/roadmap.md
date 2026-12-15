@@ -90,7 +90,7 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   2026-11-10'da yazıldı, 2026-12-15'te driver soyutlamasının üstüne taşındı (izin artık motoru da içerir);
   Claude Code'a bağlanıp gerçek bir soruyla denenmedi. Kurulum: `cd src-tauri && cargo build --release --bin
   quarry-mcp`, sonra `claude mcp add quarry -- <repo>/src-tauri/target/release/quarry-mcp`.
-- Testler: **133 Rust** (44'ü gerçek PostgreSQL ister, yoksa atlanır) + **90 frontend**. Tüm ADR'ler kabul edildi
+- Testler: **135 Rust** (44'ü gerçek PostgreSQL ister, yoksa atlanır) + **90 frontend**. Tüm ADR'ler kabul edildi
   (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
@@ -102,8 +102,8 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
 2. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
    ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
-   **Önce** ADR-0034'teki açık güvenlik bulguları kararlaştırılmalı (izin keychain'de sahte üretilebilir mi,
-   dışarıdan değiştirilmiş dosyanın "Kaydet" ile aklanması, yetkili rolle `pg_read_file`).
+   İnceleme bulguları kapatıldı (mühürlü izin, dosyadaki seviyeye güvenmeme, sunucu dosyası fonksiyonları);
+   kalan riskler ADR-0034'te. Gerçek macOS keychain'de elle deneme hâlâ yapılmadı.
 3. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
 4. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
