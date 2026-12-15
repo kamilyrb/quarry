@@ -8,7 +8,7 @@ use super::*;
 use crate::classifier::Risk;
 use crate::domain::Environment;
 
-fn target() -> Option<(Connection, String)> {
+pub(crate) fn target() -> Option<(Connection, String)> {
     let url = std::env::var("SOCVIEWER_TEST_PG").ok()?;
     let rest = url.strip_prefix("postgres://").expect("postgres:// URL");
     let (auth, rest) = rest.split_once('@').expect("user:password@");
@@ -26,6 +26,7 @@ fn target() -> Option<(Connection, String)> {
         user: user.into(),
         read_only: false,
         ca_cert: None,
+        ai_access: Default::default(),
     };
     Some((conn, password.into()))
 }

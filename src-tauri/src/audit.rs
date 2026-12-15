@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use crate::classifier::StatementKind;
-use crate::domain::{Connection, Environment};
+use crate::domain::{AiAccess, Connection, Environment};
 use crate::error::{AppError, AppResult};
 
 const FILE_NAME: &str = "audit.log";
@@ -36,6 +36,11 @@ pub enum AuditEvent {
         outcome: WriteOutcome,
         rows_affected: Option<u64>,
         error: Option<String>,
+    },
+    /// What the MCP server may do with the connection changed (ADR-0031).
+    AiAccess {
+        from: AiAccess,
+        to: AiAccess,
     },
 }
 
@@ -183,6 +188,7 @@ mod tests {
             user: "kamil".into(),
             read_only: false,
             ca_cert: None,
+            ai_access: Default::default(),
         }
     }
 

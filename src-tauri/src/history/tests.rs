@@ -13,6 +13,7 @@ fn conn(env: Environment) -> Connection {
         user: "kamil".into(),
         read_only: false,
         ca_cert: None,
+        ai_access: Default::default(),
     }
 }
 
@@ -268,4 +269,38 @@ fn relabelling_a_connection_as_production_masks_its_old_entries() {
     assert!(e.masked);
     assert_eq!(e.sql.as_deref(), Some("SELECT $1"));
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn mcp_entries_are_marked_and_an_old_file_gains_the_column() {
+    let (h, dir) = store();
+    // A file from before ADR-0031, without the source column.
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = rusqlite::Connection::open(h.path()).unwrap();
+        db.execute_batch(
+            "CREATE TABLE query_history (id INTEGER PRIMARY KEY, at TEXT NOT NULL,
+                 connection_id TEXT NOT NULL, connection_name TEXT NOT NULL, env TEXT NOT NULL,
+                 database TEXT NOT NULL, sql TEXT, masked INTEGER NOT NULL, truncated INTEGER NOT NULL,
+                 kind TEXT, outcome TEXT NOT NULL, error_code TEXT, sqlstate TEXT, error TEXT,
+                 rows INTEGER, duration_ms INTEGER, runs INTEGER NOT NULL DEFAULT 1);
+             INSERT INTO query_history (at, connection_id, connection_name, env, database, sql,
+                 masked, truncated, outcome) VALUES ('t', 'c', 'c', 'dev', 'app', 'SELECT 0', 0, 0, 'ok');",
+        )
+        .unwrap();
+    }
+    let conn = conn(Environment::Dev);
+    h.record(&conn, "SELECT 1", &ok(StatementKind::Read, 1))
+        .unwrap();
+    let mcp = History::for_mcp(&dir);
+    mcp.record(&conn, "SELECT 1", &ok(StatementKind::Read, 1))
+        .unwrap();
+    let entries = all(&h);
+    let sources: Vec<&str> = entries.iter().map(|e| e.source.as_str()).collect();
+    assert_eq!(
+        sources,
+        ["mcp", "console", "console"],
+        "the same SQL from MCP is not folded into the console's"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

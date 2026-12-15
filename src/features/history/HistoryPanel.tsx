@@ -105,6 +105,7 @@ function Queries() {
               <span className="t">{formatWhen(e.at)} · {e.connectionName}{gone ? ` (${t("history.deleted")})` : ""}
                 {" "}<span className="env-tag" style={{ color: envColor(e.env), borderColor: envColor(e.env) }}>{t(`env.${e.env}` as MessageKey)}</span>
                 {e.runs > 1 && <> · ×{e.runs}</>}
+                {e.source === "mcp" && <> · <span className="env-tag" title={t("history.mcpHelp")}>{t("history.mcp")}</span></>}
                 {e.masked && <Icon name="visibility_off" small style={{ marginLeft: 4, verticalAlign: -3 }} />}</span>
               <span className={`r ${e.outcome === "ok" ? "" : "blocked"}`}>{status}</span>
               <code>{e.sql ?? t("history.withheld")}</code>
