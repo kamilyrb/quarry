@@ -12,12 +12,12 @@ import { useApp } from "../../state/store";
 import { DeleteConnection } from "./DeleteConnection";
 
 const ENV_ORDER: Environment[] = [...ENVIRONMENTS].reverse(); // local → prod, as in the mockup
-const READ_ONLY_ROLE_SQL = `CREATE ROLE socviewer_ro LOGIN PASSWORD '...';
-GRANT CONNECT ON DATABASE app_prod TO socviewer_ro;
-GRANT USAGE ON SCHEMA public TO socviewer_ro;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO socviewer_ro;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO socviewer_ro;
-ALTER ROLE socviewer_ro SET default_transaction_read_only = on;`;
+const READ_ONLY_ROLE_SQL = `CREATE ROLE quarry_ro LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE app_prod TO quarry_ro;
+GRANT USAGE ON SCHEMA public TO quarry_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO quarry_ro;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO quarry_ro;
+ALTER ROLE quarry_ro SET default_transaction_read_only = on;`;
 
 interface Draft {
   name: string;

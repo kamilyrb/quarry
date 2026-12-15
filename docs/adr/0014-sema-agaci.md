@@ -20,7 +20,7 @@ ve hangi nesneler gösterilmeli?
    Geri alma başarısız olursa bağlantı bırakılır, sonraki sorgu yenisini açar.
    Sebep (db-safety-reviewer): kullanıcının oturumunda çalışsaydı, read-write'ta zaman aşımı olmayacak, kullanıcının
    açık transaction'ına karışacak ve kuyruktaki statement'ının Stop ile iptalini geciktirecekti. Bedeli: şema ağacı
-   açıkken sunucuda bağlantı başına bir oturum daha (`application_name = 'SocViewer (schema)'`).
+   açıkken sunucuda bağlantı başına bir oturum daha (`application_name = 'Quarry (schema)'`).
 2. **İki adımda yükleme:** bağlantı açıldığında tek seferde şemalar, ilişkiler (tablo, partitioned tablo, view,
    materialized view, foreign table, sequence) ve fonksiyonlar; kolonlar sadece bir tablo açıldığında (`list_columns`,
    ilişkinin OID'siyle).

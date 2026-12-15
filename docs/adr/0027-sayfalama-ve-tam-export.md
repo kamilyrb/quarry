@@ -22,7 +22,7 @@ read-only oturumlarla sınırlamıştı: bir okumayı yeniden çalıştırmak, i
    etiketlenmiş bir fonksiyonun içindeki volatile çağrı (advisory lock, `pg_terminate_backend`, dblink) yine
    çalışabilir: read-only okumalarda zaten kabul edilen risk; burada read-write oturumlarda da her sayfa ve export'ta
    (db-safety-reviewer: **azaltıldı, tamamen kapanmadı**). Kullanıcının açtığı bir transaction içindeyse hiç başlamaz.
-2. **Sayfalama:** `SELECT * FROM (\n<statement>\n) AS socviewer_page OFFSET n LIMIT m+1` (satır sonları bir sondaki
+2. **Sayfalama:** `SELECT * FROM (\n<statement>\n) AS quarry_page OFFSET n LIMIT m+1` (satır sonları bir sondaki
    `--` yorumunun parantezi yutmasını engeller). Sayfa boyutu konsolun satır limiti. Sonuç panelinde "Rows a–b; more
    rows exist", ilk / önceki / sonraki düğmeleri; satır numaraları ofsetle devam eder. Her sayfa sorguyu yeniden
    çalıştırır: arada veri değişmiş olabilir, `ORDER BY` yoksa sıra kararlı değildir (DataGrip ile aynı). Bekleyen grid

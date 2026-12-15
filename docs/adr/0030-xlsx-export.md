@@ -21,7 +21,7 @@ yorumlanabilir.
      kurulur; Excel'in tutamayacağı bir değer varsa dialog hiç açılmaz.
    - All rows: `export_all`'a `Xlsx` formatı. Sorgu ADR-0027'deki gibi READ ONLY transaction'da, aynı ayar
      doğrulaması ve volatile kontrolüyle yeniden çalışır. Kolonlar **konumla** adlandırılır
-     (`… AS socviewer_row(socviewer_c1, …)`; tekrar eden ya da `?column?` adlar sorun olmaz). Grid decoder'ının
+     (`… AS quarry_row(quarry_c1, …)`; tekrar eden ya da `?column?` adlar sorun olmaz). Grid decoder'ının
      kayıpsız çözdüğü tipler (bool, tamsayılar, float, numeric, metin tipleri, json/jsonb, uuid) olduğu gibi gelir;
      **diğer her tip** (bytea, tarih / saat, diziler, range, geometrik, bilinmeyen tipler…) sunucuda `::text`'e
      çevrilir. Böylece "All rows"ta `<tip>` yer tutucusu, bytea önizlemesi ya da kapsam dışı tarih bozulması olmaz.

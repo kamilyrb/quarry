@@ -2,7 +2,9 @@
 
 Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
-## Durum (2026-10-30) — yeni oturum buradan devam eder
+## Durum (2026-12-15) — yeni oturum buradan devam eder
+
+**Son değişiklik:** proje adı SocViewer → **Quarry** (ADR-0031), private GitHub reposu `kamilyrb/quarry`.
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
 - **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
@@ -22,7 +24,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 - **Şema ağacı** (ADR-0014): ayrı, her zaman read-only metadata bağlantısı; şema → nesneler → kolonlar.
 - **Write unlock** (ADR-0016): prod'da gerekçe + DB adı + 5/10/30 dk; her yazma ad yazılarak, kendi `READ WRITE`
   transaction'ında; sonrasında bağlantı yenilenir; `BEGIN`/`COMMIT`/`SET` engelli; JSONL audit log
-  (`~/Library/Application Support/io.socradar.socviewer/audit.log`, 0600, fail closed).
+  (`~/Library/Application Support/io.github.kamilyrb.quarry/audit.log`, 0600, fail closed).
 - **Sorgu geçmişi + audit görüntüleyici** (ADR-0018): `history.db` (SQLite, 0600), backend her `execute_query`'yi
   kaydeder; staging/prod ve hassas statement'lar maskeli (`$n`, yorumsuz; maskelenemezse metin saklanmaz), art arda
   aynı sorgu katlanır, 10.000 kayıt sınırı. History paneli: arama, "bu bağlantı" filtresi, yeni konsolda açma,
@@ -88,7 +90,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   sadece TCP 55432). Şema oluşturup silen testler `SCHEMA_DDL` kilidiyle sırayla çalışır (bkz. `db/tests.rs`):
   `pg_ctl -D <scratch>/pgdata -o "-p 55432 -k '' -c listen_addresses=localhost" start` (Postgres.app 16 binary'leri,
   `initdb -U postgres --pwfile` ile şifre `testpw`), sonra
-  `SOCVIEWER_TEST_PG=postgres://postgres:testpw@localhost:55432/postgres cargo test`.
+  `QUARRY_TEST_PG=postgres://postgres:testpw@localhost:55432/postgres cargo test`.
   Bu sunucuda `log_statement = all` açık ve `public.users` (2500 satır) var.
 - Güvenlik davranışı değişen her iş `db-safety-reviewer`'dan geçer; inceleme ajanlarına **dblink / postgres_fdw yasak,
   sadece port 55432** kuralı açıkça verilmeli (bir kez dblink unix soket üzerinden başka sunucuya yazdı).

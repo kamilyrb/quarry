@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     fn dir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("socviewer-files-{}", uuid::Uuid::new_v4()));
+        let d = std::env::temp_dir().join(format!("quarry-files-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

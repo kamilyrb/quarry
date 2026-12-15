@@ -199,7 +199,7 @@ impl History {
     /// Records one `execute_query` call. Errors are reported to stderr only.
     pub fn record_quietly(&self, conn: &Connection, sql: &str, result: &AppResult<QueryResult>) {
         if let Err(e) = self.record(conn, sql, result) {
-            eprintln!("socviewer: could not record query history: {e}");
+            eprintln!("quarry: could not record query history: {e}");
         }
     }
 

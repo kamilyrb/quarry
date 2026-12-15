@@ -34,3 +34,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0028 | [SSH tüneli (grup bastion'ı)](0028-ssh-tuneli.md)                                         | Kabul edildi  | 2026-10-24 |
 | 0029 | [Bağlantı başına özel CA sertifikası (TLS)](0029-ozel-ca-sertifikasi.md)                       | Kabul edildi  | 2026-10-30 |
 | 0030 | [XLSX export](0030-xlsx-export.md)                                                         | Kabul edildi  | 2026-10-30 |
+| 0031 | [Proje adı Quarry](0031-proje-adi-quarry.md)                                             | Kabul edildi  | 2026-12-15 |

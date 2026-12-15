@@ -181,7 +181,7 @@ mod tests {
 
     fn sheet_xml(bytes: Vec<u8>) -> String {
         // The worksheet part of the zip, inflated, to check what Excel will read.
-        let dir = std::env::temp_dir().join(format!("socviewer-xlsx-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("quarry-xlsx-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("t.xlsx");
         std::fs::write(&file, bytes).unwrap();

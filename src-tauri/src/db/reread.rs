@@ -113,7 +113,7 @@ impl Session {
         let wrapped = wrap(
             &text,
             &format!(
-                "SELECT * FROM {{q}} AS socviewer_page OFFSET {offset} LIMIT {}",
+                "SELECT * FROM {{q}} AS quarry_page OFFSET {offset} LIMIT {}",
                 limit + 1
             ),
         );
@@ -223,8 +223,8 @@ impl Session {
                     ExportFormat::Json => {
                         let query = wrap(
                             &text,
-                            "SELECT pg_catalog.row_to_json(socviewer_row)::pg_catalog.text \
-                             FROM {q} AS socviewer_row",
+                            "SELECT pg_catalog.row_to_json(quarry_row)::pg_catalog.text \
+                             FROM {q} AS quarry_row",
                         );
                         let stream = tx.query_raw(query.as_str(), std::iter::empty::<i32>()).await?;
                         pin_mut!(stream);
@@ -242,7 +242,7 @@ impl Session {
                     ExportFormat::Xlsx => {
                         // Columns by position (names may repeat or be `?column?`); every type the
                         // grid's decoder does not hold exactly comes as the server's own text.
-                        let probe = wrap(&text, "SELECT * FROM {q} AS socviewer_row");
+                        let probe = wrap(&text, "SELECT * FROM {q} AS quarry_row");
                         let columns: Vec<XlsxColumn> = tx
                             .prepare(probe.as_str())
                             .await?
@@ -257,7 +257,7 @@ impl Session {
                         let query = if columns.is_empty() {
                             probe
                         } else {
-                            let alias = |i: usize| format!("socviewer_c{}", i + 1);
+                            let alias = |i: usize| format!("quarry_c{}", i + 1);
                             let list: Vec<String> = columns
                                 .iter()
                                 .enumerate()
@@ -273,7 +273,7 @@ impl Session {
                             wrap(
                                 &text,
                                 &format!(
-                                    "SELECT {} FROM {{q}} AS socviewer_row({})",
+                                    "SELECT {} FROM {{q}} AS quarry_row({})",
                                     list.join(", "),
                                     aliases.join(", ")
                                 ),

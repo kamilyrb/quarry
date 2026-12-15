@@ -12,7 +12,7 @@ cevaplıyor, ama "hangi projeye ait" sorusunu cevaplamıyor.
 
 ## Karar
 
-- Bağlantılar **gruplar** içinde tutulur. Gruplar **iç içe** olabilir (ör. `SOCRadar Platform / EU Region / prod-eu`).
+- Bağlantılar **gruplar** içinde tutulur. Gruplar **iç içe** olabilir (ör. `Acme Platform / EU Region / prod-eu`).
 - Bir bağlantı tam olarak bir gruba aittir. Gruplar sürükle-bırak ile düzenlenir.
 - Grup ve ortam iki ayrı eksendir. Gezgin iki görünüm sunar:
   - **Groups:** grup ağacı. Her grup başlığında içindeki ortamların renkli noktaları görünür.

@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn appends_one_json_object_per_line() {
-        let dir = std::env::temp_dir().join(format!("socviewer-audit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("quarry-audit-{}", std::process::id()));
         let log = AuditLog::new(&dir);
         log.record(
             &conn(),
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn the_file_is_private() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("socviewer-audit-perm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("quarry-audit-perm-{}", std::process::id()));
         let log = AuditLog::new(&dir);
         log.record(&conn(), AuditEvent::Lock).unwrap();
         let mode = std::fs::metadata(log.path()).unwrap().permissions().mode() & 0o777;
@@ -315,7 +315,7 @@ mod tests {
     fn unwritable_location_is_an_error() {
         // A path under a regular file cannot be created.
         let file =
-            std::env::temp_dir().join(format!("socviewer-audit-file-{}", std::process::id()));
+            std::env::temp_dir().join(format!("quarry-audit-file-{}", std::process::id()));
         std::fs::write(&file, "x").unwrap();
         let log = AuditLog::new(&file.join("sub"));
         assert!(log.record(&conn(), AuditEvent::Lock).is_err());

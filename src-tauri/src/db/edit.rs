@@ -612,13 +612,13 @@ impl Session {
             if wrote.load(Ordering::SeqCst)
                 && let Err(e) = audit(outcome)
             {
-                eprintln!("socviewer: could not record the outcome of a production edit: {e}");
+                eprintln!("quarry: could not record the outcome of a production edit: {e}");
             }
             // Same as an unlocked write: nothing the transaction did may outlive it in the session.
             *guard = None;
             match self.reopen().await {
                 Ok(fresh) => *guard = Some(fresh),
-                Err(e) => eprintln!("socviewer: could not reopen the session after an edit: {e}"),
+                Err(e) => eprintln!("quarry: could not reopen the session after an edit: {e}"),
             }
         } else if result.is_err() && client.batch_execute("ROLLBACK").await.is_err() {
             *guard = None;

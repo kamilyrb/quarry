@@ -80,7 +80,7 @@ pub async fn confirm_connection_change(
 /// A connection relabelled staging or production must not leave clear text in the history.
 fn remask_history(history: &History, conn: &Connection) {
     if let Err(e) = history.remask(conn) {
-        eprintln!("socviewer: could not mask the query history of a protected connection: {e}");
+        eprintln!("quarry: could not mask the query history of a protected connection: {e}");
     }
 }
 
@@ -123,7 +123,7 @@ async fn remove_connection(
     // No orphaned password. The connection is already gone, so a keychain failure (e.g. a denied prompt)
     // does not undo the deletion; the entry stays under a random id nothing will reuse.
     if let Err(e) = secrets.delete(id) {
-        eprintln!("socviewer: could not remove the password of a deleted connection: {e}");
+        eprintln!("quarry: could not remove the password of a deleted connection: {e}");
     }
     Ok(ws)
 }
@@ -139,7 +139,7 @@ fn record_end_of_unlock(audit: &AuditLog, closed: Option<Arc<Session>>) {
         && s.lock_writes()
         && let Err(e) = audit.record(s.connection(), AuditEvent::Lock)
     {
-        eprintln!("socviewer: could not record a lock: {e}");
+        eprintln!("quarry: could not record a lock: {e}");
     }
 }
 
@@ -551,7 +551,7 @@ pub async fn unlock_writes(
                 if expiring.expire(id)
                     && let Err(e) = audit.record(&conn, AuditEvent::Expired)
                 {
-                    eprintln!("socviewer: could not record an expired unlock: {e}");
+                    eprintln!("quarry: could not record an expired unlock: {e}");
                 }
                 break;
             }
@@ -572,7 +572,7 @@ pub async fn lock_writes(
     if session.lock_writes()
         && let Err(e) = audit.record(session.connection(), AuditEvent::Lock)
     {
-        eprintln!("socviewer: could not record a lock: {e}");
+        eprintln!("quarry: could not record a lock: {e}");
     }
     Ok(session.info(&connection_id))
 }
@@ -708,7 +708,7 @@ mod tests {
 
     fn setup() -> (WorkspaceStore, std::path::PathBuf, Connection) {
         let dir = std::env::temp_dir().join(format!(
-            "socviewer-cmd-{}-{}",
+            "quarry-cmd-{}-{}",
             std::process::id(),
             rand_suffix()
         ));

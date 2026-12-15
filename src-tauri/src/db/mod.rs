@@ -337,7 +337,7 @@ mod tls_tests {
                    -----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----\n";
         assert_eq!(pem_certificates(pem).len(), 2);
         assert!(pem_certificates("no certs").is_empty());
-        let dir = std::env::temp_dir().join(format!("socviewer-ca-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("quarry-ca-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let empty = dir.join("empty.pem");
         std::fs::write(&empty, "nothing").unwrap();
@@ -442,7 +442,7 @@ impl Session {
             .port(conn.port)
             .dbname(&conn.database)
             .user(&conn.user)
-            .application_name("SocViewer")
+            .application_name("Quarry")
             .connect_timeout(CONNECT_TIMEOUT);
         if let Some(pw) = password {
             cfg.password(pw);
@@ -460,7 +460,7 @@ impl Session {
         };
         let mut client = open_via(&cfg, &tls, route.as_ref(), &conn.host).await?;
         let mut meta_config = cfg.clone();
-        meta_config.application_name("SocViewer (schema)");
+        meta_config.application_name("Quarry (schema)");
 
         client.batch_execute(&session_setup(mode)).await?;
         let server_version = client.query_one("SHOW server_version", &[]).await?.get(0);
@@ -695,7 +695,7 @@ impl Session {
             },
         };
         if let Err(e) = audit(outcome) {
-            eprintln!("socviewer: could not record the outcome of a production write: {e}");
+            eprintln!("quarry: could not record the outcome of a production write: {e}");
         }
         result
     }
@@ -745,7 +745,7 @@ impl Session {
             *guard = None;
             match self.reopen().await {
                 Ok(fresh) => *guard = Some(fresh),
-                Err(e) => eprintln!("socviewer: could not reopen the session after a write: {e}"),
+                Err(e) => eprintln!("quarry: could not reopen the session after a write: {e}"),
             }
             return result;
         }

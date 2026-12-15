@@ -40,7 +40,7 @@ fn ok(kind: StatementKind, rows: u64) -> AppResult<QueryResult> {
 fn store() -> (History, PathBuf) {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "socviewer-history-{}-{}",
+        "quarry-history-{}-{}",
         std::process::id(),
         N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));

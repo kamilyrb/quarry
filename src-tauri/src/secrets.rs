@@ -3,7 +3,7 @@
 
 use crate::error::{AppError, AppResult};
 
-const SERVICE: &str = "dev.socviewer.connection";
+const SERVICE: &str = "dev.quarry.connection";
 
 pub trait SecretStore: Send + Sync {
     fn get(&self, connection_id: &str) -> AppResult<Option<String>>;

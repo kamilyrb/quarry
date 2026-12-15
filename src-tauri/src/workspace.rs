@@ -262,7 +262,7 @@ mod tests {
     fn temp_store() -> (WorkspaceStore, PathBuf) {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("socviewer-test-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("quarry-test-{}-{n}", std::process::id()));
         (WorkspaceStore::new(&dir), dir)
     }
 

@@ -4,7 +4,7 @@ description: Use for work in src/ - React + TypeScript UI, SQL editor, result gr
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
-You work on the React + TypeScript frontend of SocViewer. Read `CLAUDE.md`, `docs/adr/` and `docs/design/` first.
+You work on the React + TypeScript frontend of Quarry. Read `CLAUDE.md`, `docs/adr/` and `docs/design/` first.
 
 Principles:
 - All backend calls go through the `api` layer, which has a mock implementation so the UI runs in a plain browser (Vite dev server) without Tauri. Keep the mock working.

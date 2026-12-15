@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SocViewer · layout alternatives</title>
+<title>Quarry · layout alternatives</title>
 <!-- Kamil's feedback (2026-10-24): the screen feels crowded; colours were not the point.
      Same palette everywhere; only structure changes. Every fact is shown once, where it is used. -->
 <link rel="stylesheet" href="../../node_modules/material-symbols/outlined.css">
@@ -119,7 +119,7 @@ body[data-l="3"] .side { display: none; }
 const rows = Array.from({ length: 40 }, (_, i) => `<tr><td class="rn">${i + 1}</td><td class="num">${i + 1}</td><td>user${i + 1}@example.com</td><td>2026-10-23 22:20:56.214+00</td><td class="null">NULL</td></tr>`).join("");
 
 const tree = `
-  <div class="node" style="padding-left:6px"><span class="ms tw">expand_more</span><span class="grp">SOCRadar Platform</span></div>
+  <div class="node" style="padding-left:6px"><span class="ms tw">expand_more</span><span class="grp">Acme Platform</span></div>
   <div class="node" style="padding-left:20px"><span class="ms tw">chevron_right</span><span class="grp">EU Region</span></div>
   <div class="node" style="padding-left:34px"><span class="tw"></span><span class="dot" style="background:var(--dev)"></span>dev</div>
   <div class="node" style="padding-left:34px"><span class="tw"></span><span class="dot" style="background:var(--staging)"></span>staging</div>

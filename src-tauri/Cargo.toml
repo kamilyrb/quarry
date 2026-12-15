@@ -1,5 +1,5 @@
 [package]
-name = "socviewer"
+name = "quarry"
 version = "0.1.0"
 description = "Cross-platform database client with production safety built in"
 authors = ["Kamil Yarbasi"]
@@ -7,7 +7,7 @@ edition = "2024"
 
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name (see rust-lang/cargo#8519).
-name = "socviewer_lib"
+name = "quarry_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

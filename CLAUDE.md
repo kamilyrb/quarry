@@ -1,4 +1,4 @@
-# SocViewer
+# Quarry
 
 DataGrip'ten ilham alan, cross-platform (macOS / Windows / Linux) masaüstü veritabanı istemcisi.
 İlk hedef veritabanı: **PostgreSQL**.

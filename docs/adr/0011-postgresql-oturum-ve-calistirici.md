@@ -69,7 +69,7 @@ bekleyen bir statement disconnect'ten sonra çalışabiliyordu. Aşağıdaki kar
 8. **TLS:** loopback dışındaki her host için TLS **zorunlu** ve sertifika + host adı doğrulanır (`native-tls`,
    OS sertifika deposu). Loopback'te TLS yok. Özel CA / self-signed sertifika ve SSH tüneli Faz 2'de.
 9. **Şifreler OS keychain'de** (`keyring` v4, varsayılan `v1` özelliği: macOS Keychain, Windows Credential Manager,
-   Linux Secret Service/zbus). Servis adı `dev.socviewer.connection`, hesap = bağlantı id'si. Workspace JSON'ında
+   Linux Secret Service/zbus). Servis adı `dev.quarry.connection`, hesap = bağlantı id'si. Workspace JSON'ında
    şifre yok. `set_password` sadece var olan bağlantılar için çalışır.
    **Güncelleme (2026-10-24):** Keychain'den okunan şifreler uygulama açık kaldığı sürece **bellekte** önbelleğe alınır
    (`CachedSecrets`); diske yazılmaz, şifre değişince/silinince güncellenir, reddedilen okuma önbelleğe alınmaz. Sebep:

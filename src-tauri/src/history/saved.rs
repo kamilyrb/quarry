@@ -190,7 +190,7 @@ mod tests {
 
     fn store() -> (History, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "socviewer-saved-{}-{}",
+            "quarry-saved-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4()
         ));

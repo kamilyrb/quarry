@@ -1,5 +1,5 @@
-//! Integration tests against a real PostgreSQL. They run only when `SOCVIEWER_TEST_PG` is set, e.g.
-//! `SOCVIEWER_TEST_PG=postgres://postgres:secret@localhost:55432/postgres cargo test db::`.
+//! Integration tests against a real PostgreSQL. They run only when `QUARRY_TEST_PG` is set, e.g.
+//! `QUARRY_TEST_PG=postgres://postgres:secret@localhost:55432/postgres cargo test db::`.
 //! Use a throwaway server: the read-write tests create temporary tables.
 
 use serde_json::{Value, json};
@@ -9,7 +9,7 @@ use crate::classifier::Risk;
 use crate::domain::Environment;
 
 fn target() -> Option<(Connection, String)> {
-    let url = std::env::var("SOCVIEWER_TEST_PG").ok()?;
+    let url = std::env::var("QUARRY_TEST_PG").ok()?;
     let rest = url.strip_prefix("postgres://").expect("postgres:// URL");
     let (auth, rest) = rest.split_once('@').expect("user:password@");
     let (user, password) = auth.split_once(':').expect("user:password");
@@ -32,7 +32,7 @@ fn target() -> Option<(Connection, String)> {
 
 async fn open(env: Environment, read_only: bool) -> Option<Session> {
     let Some((mut conn, password)) = target() else {
-        eprintln!("SOCVIEWER_TEST_PG not set, skipping");
+        eprintln!("QUARRY_TEST_PG not set, skipping");
         return None;
     };
     conn.env = env;
@@ -123,9 +123,9 @@ async fn read_only_database_layer_blocks_writes_when_classifier_is_bypassed() {
         return;
     };
     for sql in [
-        "CREATE TABLE socviewer_bypass (a int)",
-        "CREATE TEMP TABLE socviewer_bypass (a int)",
-        "CREATE SEQUENCE socviewer_bypass_seq",
+        "CREATE TABLE quarry_bypass (a int)",
+        "CREATE TEMP TABLE quarry_bypass (a int)",
+        "CREATE SEQUENCE quarry_bypass_seq",
     ] {
         let err = s.run(as_read(sql), sql).await.unwrap_err();
         assert_eq!(sqlstate(err), "25006", "{sql}"); // read_only_sql_transaction
@@ -369,13 +369,13 @@ async fn read_only_rejects_volatile_user_functions_and_operators() {
         return;
     };
     for sql in [
-        "CREATE OR REPLACE FUNCTION socviewer_kill(p int) RETURNS bool LANGUAGE sql VOLATILE \
+        "CREATE OR REPLACE FUNCTION quarry_kill(p int) RETURNS bool LANGUAGE sql VOLATILE \
          AS $$ SELECT pg_terminate_backend(p) $$",
-        "CREATE OR REPLACE FUNCTION socviewer_double(p int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT p * 2 $$",
-        "CREATE OR REPLACE FUNCTION socviewer_kill_op(a int, b int) RETURNS bool LANGUAGE sql VOLATILE \
+        "CREATE OR REPLACE FUNCTION quarry_double(p int) RETURNS int LANGUAGE sql IMMUTABLE AS $$ SELECT p * 2 $$",
+        "CREATE OR REPLACE FUNCTION quarry_kill_op(a int, b int) RETURNS bool LANGUAGE sql VOLATILE \
          AS $$ SELECT pg_terminate_backend(a) $$",
         "DROP OPERATOR IF EXISTS ~~~ (int, int)",
-        "CREATE OPERATOR ~~~ (LEFTARG = int, RIGHTARG = int, FUNCTION = socviewer_kill_op)",
+        "CREATE OPERATOR ~~~ (LEFTARG = int, RIGHTARG = int, FUNCTION = quarry_kill_op)",
     ] {
         rw.execute(sql)
             .await
@@ -383,29 +383,29 @@ async fn read_only_rejects_volatile_user_functions_and_operators() {
     }
     let checks = async {
         for sql in [
-            "SELECT socviewer_kill(0)",
-            "SELECT public.socviewer_kill(0)",
-            "SELECT 1 FROM pg_class WHERE socviewer_kill(0)",
+            "SELECT quarry_kill(0)",
+            "SELECT public.quarry_kill(0)",
+            "SELECT 1 FROM pg_class WHERE quarry_kill(0)",
             "SELECT 0 ~~~ 0",
         ] {
             match ro.execute(sql).await {
                 Err(AppError::VolatileFunction(name)) => assert!(
-                    name.contains("socviewer_kill") || name.contains("~~~"),
+                    name.contains("quarry_kill") || name.contains("~~~"),
                     "{name}"
                 ),
                 other => panic!("{sql}: {other:?}"),
             }
         }
         // Immutable and stable functions are fine, and so are volatile built-ins not on the denylist.
-        assert_eq!(scalar(&ro, "SELECT socviewer_double(21)").await, json!(42));
+        assert_eq!(scalar(&ro, "SELECT quarry_double(21)").await, json!(42));
         assert_eq!(scalar(&ro, "SELECT random() < 2").await, json!(true));
     };
     checks.await;
     rw.execute("DROP OPERATOR ~~~ (int, int)").await.unwrap();
     for f in [
-        "socviewer_kill(int)",
-        "socviewer_double(int)",
-        "socviewer_kill_op(int, int)",
+        "quarry_kill(int)",
+        "quarry_double(int)",
+        "quarry_kill_op(int, int)",
     ] {
         rw.execute(&format!("DROP FUNCTION {f}")).await.unwrap();
     }
@@ -546,19 +546,19 @@ async fn read_only_rejects_hidden_user_code() {
         return;
     };
     let setup = [
-        "CREATE SCHEMA socviewer_t",
-        "CREATE FUNCTION socviewer_t.vol() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
-        "CREATE TABLE socviewer_t.t (a int)",
-        "CREATE FUNCTION socviewer_t.attr(socviewer_t.t) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
-        "CREATE TYPE socviewer_t.ty AS (a int)",
-        "CREATE FUNCTION socviewer_t.to_ty(int) RETURNS socviewer_t.ty LANGUAGE sql VOLATILE AS $$ SELECT ROW($1)::socviewer_t.ty $$",
-        "CREATE CAST (int AS socviewer_t.ty) WITH FUNCTION socviewer_t.to_ty(int)",
-        "CREATE DOMAIN socviewer_t.dom AS int CHECK (VALUE > socviewer_t.vol() - 100)",
-        "CREATE FUNCTION socviewer_t.vol_eq(int, text) RETURNS bool LANGUAGE sql VOLATILE AS $$ SELECT true $$",
-        "CREATE OPERATOR socviewer_t.= (LEFTARG = int, RIGHTARG = text, FUNCTION = socviewer_t.vol_eq)",
-        "CREATE FUNCTION socviewer_t.sfunc(int, int) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
-        "CREATE AGGREGATE socviewer_t.agg(int) (SFUNC = socviewer_t.sfunc, STYPE = int)",
-        "CREATE FUNCTION pg_catalog.socviewer_cat() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE SCHEMA quarry_t",
+        "CREATE FUNCTION quarry_t.vol() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE TABLE quarry_t.t (a int)",
+        "CREATE FUNCTION quarry_t.attr(quarry_t.t) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE TYPE quarry_t.ty AS (a int)",
+        "CREATE FUNCTION quarry_t.to_ty(int) RETURNS quarry_t.ty LANGUAGE sql VOLATILE AS $$ SELECT ROW($1)::quarry_t.ty $$",
+        "CREATE CAST (int AS quarry_t.ty) WITH FUNCTION quarry_t.to_ty(int)",
+        "CREATE DOMAIN quarry_t.dom AS int CHECK (VALUE > quarry_t.vol() - 100)",
+        "CREATE FUNCTION quarry_t.vol_eq(int, text) RETURNS bool LANGUAGE sql VOLATILE AS $$ SELECT true $$",
+        "CREATE OPERATOR quarry_t.= (LEFTARG = int, RIGHTARG = text, FUNCTION = quarry_t.vol_eq)",
+        "CREATE FUNCTION quarry_t.sfunc(int, int) RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
+        "CREATE AGGREGATE quarry_t.agg(int) (SFUNC = quarry_t.sfunc, STYPE = int)",
+        "CREATE FUNCTION pg_catalog.quarry_cat() RETURNS int LANGUAGE sql VOLATILE AS $$ SELECT 1 $$",
     ];
     for sql in setup {
         rw.execute(sql)
@@ -567,13 +567,13 @@ async fn read_only_rejects_hidden_user_code() {
     }
     let checks = async {
         for sql in [
-            "SELECT t.attr FROM socviewer_t.t t",
-            "SELECT (t).attr FROM socviewer_t.t t",
-            "SELECT 1::socviewer_t.ty",
-            "SELECT CAST(1 AS socviewer_t.ty)",
-            "SELECT 1::socviewer_t.dom",
-            "SELECT socviewer_t.agg(1)",
-            "SELECT socviewer_cat()",
+            "SELECT t.attr FROM quarry_t.t t",
+            "SELECT (t).attr FROM quarry_t.t t",
+            "SELECT 1::quarry_t.ty",
+            "SELECT CAST(1 AS quarry_t.ty)",
+            "SELECT 1::quarry_t.dom",
+            "SELECT quarry_t.agg(1)",
+            "SELECT quarry_cat()",
             "SELECT 1 BETWEEN 'a'::text AND 'b'::text",
             "SELECT 1 IN (SELECT 'a'::text)",
             "SELECT CASE 1 WHEN 'a'::text THEN 1 END",
@@ -585,13 +585,13 @@ async fn read_only_rejects_hidden_user_code() {
         }
     };
     checks.await;
-    rw.execute("DROP CAST (int AS socviewer_t.ty)")
+    rw.execute("DROP CAST (int AS quarry_t.ty)")
         .await
         .unwrap();
-    rw.execute("DROP FUNCTION pg_catalog.socviewer_cat()")
+    rw.execute("DROP FUNCTION pg_catalog.quarry_cat()")
         .await
         .unwrap();
-    rw.execute("DROP SCHEMA socviewer_t CASCADE").await.unwrap();
+    rw.execute("DROP SCHEMA quarry_t CASCADE").await.unwrap();
 }
 
 #[tokio::test]
@@ -604,17 +604,17 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
         return;
     };
     for sql in [
-        "DROP SCHEMA IF EXISTS socviewer_meta CASCADE",
-        "CREATE SCHEMA socviewer_meta",
-        "CREATE TABLE socviewer_meta.orders (id bigserial PRIMARY KEY, total numeric(10,2) NOT NULL DEFAULT 0, note text)",
-        "COMMENT ON TABLE socviewer_meta.orders IS 'customer orders'",
-        "COMMENT ON COLUMN socviewer_meta.orders.total IS 'in EUR'",
-        "CREATE TABLE socviewer_meta.lines (order_id bigint REFERENCES socviewer_meta.orders (id), qty int)",
-        "CREATE VIEW socviewer_meta.big_orders AS SELECT * FROM socviewer_meta.orders WHERE total > 100",
-        "CREATE MATERIALIZED VIEW socviewer_meta.totals AS SELECT sum(total) FROM socviewer_meta.orders",
-        "CREATE FUNCTION socviewer_meta.f(a int, b text) RETURNS int LANGUAGE sql AS 'SELECT a'",
-        "CREATE TABLE socviewer_meta.events (at date) PARTITION BY RANGE (at)",
-        "CREATE TABLE socviewer_meta.events_2026 PARTITION OF socviewer_meta.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        "DROP SCHEMA IF EXISTS quarry_meta CASCADE",
+        "CREATE SCHEMA quarry_meta",
+        "CREATE TABLE quarry_meta.orders (id bigserial PRIMARY KEY, total numeric(10,2) NOT NULL DEFAULT 0, note text)",
+        "COMMENT ON TABLE quarry_meta.orders IS 'customer orders'",
+        "COMMENT ON COLUMN quarry_meta.orders.total IS 'in EUR'",
+        "CREATE TABLE quarry_meta.lines (order_id bigint REFERENCES quarry_meta.orders (id), qty int)",
+        "CREATE VIEW quarry_meta.big_orders AS SELECT * FROM quarry_meta.orders WHERE total > 100",
+        "CREATE MATERIALIZED VIEW quarry_meta.totals AS SELECT sum(total) FROM quarry_meta.orders",
+        "CREATE FUNCTION quarry_meta.f(a int, b text) RETURNS int LANGUAGE sql AS 'SELECT a'",
+        "CREATE TABLE quarry_meta.events (at date) PARTITION BY RANGE (at)",
+        "CREATE TABLE quarry_meta.events_2026 PARTITION OF quarry_meta.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
     ] {
         rw.execute(sql)
             .await
@@ -623,14 +623,14 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
     let checks =
         async {
             let tree = ro.schema_tree().await.unwrap();
-            assert!(tree.schemas.contains(&"socviewer_meta".to_string()));
+            assert!(tree.schemas.contains(&"quarry_meta".to_string()));
             assert!(!tree.schemas.iter().any(|s| s == "pg_catalog"
                 || s == "information_schema"
                 || s.starts_with("pg_toast")));
             let rel = |name: &str| {
                 tree.relations
                     .iter()
-                    .find(|r| r.schema == "socviewer_meta" && r.name == name)
+                    .find(|r| r.schema == "quarry_meta" && r.name == name)
             };
             assert_eq!(rel("orders").unwrap().kind, metadata::RelationKind::Table);
             assert_eq!(
@@ -662,7 +662,7 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
             let f = tree
                 .functions
                 .iter()
-                .find(|f| f.schema == "socviewer_meta" && f.name == "f")
+                .find(|f| f.schema == "quarry_meta" && f.name == "f")
                 .unwrap();
             assert_eq!(
                 (f.arguments.as_str(), f.kind),
@@ -686,7 +686,7 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
             assert_eq!(scalar(&ro, "SHOW transaction_read_only").await, json!("on"));
         };
     checks.await;
-    rw.execute("DROP SCHEMA socviewer_meta CASCADE")
+    rw.execute("DROP SCHEMA quarry_meta CASCADE")
         .await
         .unwrap();
 }
@@ -702,23 +702,23 @@ async fn relation_details_and_ddl_round_trip() {
         return;
     };
     let setup = [
-        "DROP SCHEMA IF EXISTS socviewer_struct CASCADE",
-        "CREATE SCHEMA socviewer_struct",
-        "CREATE TABLE socviewer_struct.users (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, email text NOT NULL UNIQUE)",
-        "CREATE TABLE socviewer_struct.\"Orders\" (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
-           user_id int NOT NULL REFERENCES socviewer_struct.users (id) ON DELETE CASCADE, \
+        "DROP SCHEMA IF EXISTS quarry_struct CASCADE",
+        "CREATE SCHEMA quarry_struct",
+        "CREATE TABLE quarry_struct.users (id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, email text NOT NULL UNIQUE)",
+        "CREATE TABLE quarry_struct.\"Orders\" (id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+           user_id int NOT NULL REFERENCES quarry_struct.users (id) ON DELETE CASCADE, \
            total numeric(10,2) NOT NULL DEFAULT 0 CHECK (total >= 0), \
            double numeric GENERATED ALWAYS AS (total * 2) STORED, \
            note text COLLATE \"C\", created_at timestamptz DEFAULT now())",
-        "CREATE INDEX orders_user ON socviewer_struct.\"Orders\" (user_id) WHERE total > 0",
-        "COMMENT ON TABLE socviewer_struct.\"Orders\" IS 'customer''s orders'",
-        "COMMENT ON COLUMN socviewer_struct.\"Orders\".total IS 'in EUR'",
-        "CREATE FUNCTION socviewer_struct.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
-        "CREATE TRIGGER touch BEFORE UPDATE ON socviewer_struct.\"Orders\" FOR EACH ROW EXECUTE FUNCTION socviewer_struct.touch()",
-        "CREATE VIEW socviewer_struct.big AS SELECT id, total FROM socviewer_struct.\"Orders\" WHERE total > 100",
-        "ALTER TABLE socviewer_struct.\"Orders\" DISABLE TRIGGER touch",
-        "ALTER TABLE socviewer_struct.users ENABLE ROW LEVEL SECURITY",
-        "ALTER TABLE socviewer_struct.users FORCE ROW LEVEL SECURITY",
+        "CREATE INDEX orders_user ON quarry_struct.\"Orders\" (user_id) WHERE total > 0",
+        "COMMENT ON TABLE quarry_struct.\"Orders\" IS 'customer''s orders'",
+        "COMMENT ON COLUMN quarry_struct.\"Orders\".total IS 'in EUR'",
+        "CREATE FUNCTION quarry_struct.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+        "CREATE TRIGGER touch BEFORE UPDATE ON quarry_struct.\"Orders\" FOR EACH ROW EXECUTE FUNCTION quarry_struct.touch()",
+        "CREATE VIEW quarry_struct.big AS SELECT id, total FROM quarry_struct.\"Orders\" WHERE total > 100",
+        "ALTER TABLE quarry_struct.\"Orders\" DISABLE TRIGGER touch",
+        "ALTER TABLE quarry_struct.users ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE quarry_struct.users FORCE ROW LEVEL SECURITY",
     ];
     for sql in setup {
         rw.execute(sql)
@@ -731,7 +731,7 @@ async fn relation_details_and_ddl_round_trip() {
             let tree = ro.schema_tree().await.unwrap();
             tree.relations
                 .iter()
-                .find(|r| r.schema == "socviewer_struct" && r.name == name)
+                .find(|r| r.schema == "quarry_struct" && r.name == name)
                 .unwrap()
                 .oid
         }
@@ -768,12 +768,12 @@ async fn relation_details_and_ddl_round_trip() {
     assert!(
         orders
             .ddl
-            .contains("COMMENT ON TABLE socviewer_struct.\"Orders\" IS 'customer''s orders';"),
+            .contains("COMMENT ON TABLE quarry_struct.\"Orders\" IS 'customer''s orders';"),
         "{}",
         orders.ddl
     );
     assert!(
-        view.ddl.starts_with("CREATE VIEW socviewer_struct.big AS"),
+        view.ddl.starts_with("CREATE VIEW quarry_struct.big AS"),
         "{}",
         view.ddl
     );
@@ -783,9 +783,9 @@ async fn relation_details_and_ddl_round_trip() {
     let (users_ddl, orders_ddl, view_ddl) =
         (users.ddl.clone(), orders.ddl.clone(), view.ddl.clone());
     for sql in [
-        "DROP SCHEMA socviewer_struct CASCADE",
-        "CREATE SCHEMA socviewer_struct",
-        "CREATE FUNCTION socviewer_struct.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+        "DROP SCHEMA quarry_struct CASCADE",
+        "CREATE SCHEMA quarry_struct",
+        "CREATE FUNCTION quarry_struct.touch() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
     ] {
         rw.execute(sql).await.unwrap();
     }
@@ -808,7 +808,7 @@ async fn relation_details_and_ddl_round_trip() {
         ro.relation_details(oid("big").await).await.unwrap().ddl,
         view_ddl
     );
-    rw.execute("DROP SCHEMA socviewer_struct CASCADE")
+    rw.execute("DROP SCHEMA quarry_struct CASCADE")
         .await
         .unwrap();
 }
@@ -823,23 +823,23 @@ async fn schema_graph_has_tables_columns_and_foreign_keys() {
         return;
     };
     for sql in [
-        "DROP SCHEMA IF EXISTS socviewer_graph CASCADE",
-        "DROP SCHEMA IF EXISTS socviewer_graph_ext CASCADE",
-        "CREATE SCHEMA socviewer_graph",
-        "CREATE SCHEMA socviewer_graph_ext",
-        "CREATE TABLE socviewer_graph_ext.tenants (id int PRIMARY KEY)",
-        "CREATE TABLE socviewer_graph.users (id int PRIMARY KEY, tenant int REFERENCES socviewer_graph_ext.tenants)",
-        "CREATE TABLE socviewer_graph.memberships (a int, b int, user_id int REFERENCES socviewer_graph.users, \
+        "DROP SCHEMA IF EXISTS quarry_graph CASCADE",
+        "DROP SCHEMA IF EXISTS quarry_graph_ext CASCADE",
+        "CREATE SCHEMA quarry_graph",
+        "CREATE SCHEMA quarry_graph_ext",
+        "CREATE TABLE quarry_graph_ext.tenants (id int PRIMARY KEY)",
+        "CREATE TABLE quarry_graph.users (id int PRIMARY KEY, tenant int REFERENCES quarry_graph_ext.tenants)",
+        "CREATE TABLE quarry_graph.memberships (a int, b int, user_id int REFERENCES quarry_graph.users, \
            PRIMARY KEY (a, b))",
-        "CREATE TABLE socviewer_graph.notes (a int, b int, FOREIGN KEY (b, a) REFERENCES socviewer_graph.memberships (b, a))",
-        "CREATE TABLE socviewer_graph.events (at date, user_id int REFERENCES socviewer_graph.users) PARTITION BY RANGE (at)",
-        "CREATE TABLE socviewer_graph.events_1 PARTITION OF socviewer_graph.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        "CREATE TABLE quarry_graph.notes (a int, b int, FOREIGN KEY (b, a) REFERENCES quarry_graph.memberships (b, a))",
+        "CREATE TABLE quarry_graph.events (at date, user_id int REFERENCES quarry_graph.users) PARTITION BY RANGE (at)",
+        "CREATE TABLE quarry_graph.events_1 PARTITION OF quarry_graph.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
     ] {
         rw.execute(sql)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
-    let g = ro.schema_graph("socviewer_graph").await.unwrap();
+    let g = ro.schema_graph("quarry_graph").await.unwrap();
     let names: Vec<_> = g.tables.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
@@ -856,7 +856,7 @@ async fn schema_graph_has_tables_columns_and_foreign_keys() {
     };
     assert_eq!(
         fk("users")[0].to.schema,
-        "socviewer_graph_ext",
+        "quarry_graph_ext",
         "cross-schema targets are kept"
     );
     assert_eq!(fk("notes")[0].from.columns, ["b", "a"]);
@@ -871,7 +871,7 @@ async fn schema_graph_has_tables_columns_and_foreign_keys() {
         "partition copies of a foreign key are left out"
     );
     // The other schema sees the incoming key too.
-    let ext = ro.schema_graph("socviewer_graph_ext").await.unwrap();
+    let ext = ro.schema_graph("quarry_graph_ext").await.unwrap();
     assert_eq!(ext.foreign_keys.len(), 1);
     assert!(
         ro.schema_graph("no_such_schema")
@@ -881,8 +881,8 @@ async fn schema_graph_has_tables_columns_and_foreign_keys() {
             .is_empty()
     );
     for sql in [
-        "DROP SCHEMA socviewer_graph CASCADE",
-        "DROP SCHEMA socviewer_graph_ext CASCADE",
+        "DROP SCHEMA quarry_graph CASCADE",
+        "DROP SCHEMA quarry_graph_ext CASCADE",
     ] {
         rw.execute(sql).await.unwrap();
     }
@@ -898,12 +898,12 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
         return;
     };
     for sql in [
-        "DROP SCHEMA IF EXISTS socviewer_health CASCADE",
-        "CREATE SCHEMA socviewer_health",
-        "CREATE TABLE socviewer_health.busy (id int) WITH (autovacuum_enabled = false, autovacuum_vacuum_scale_factor = 0.5)",
-        "INSERT INTO socviewer_health.busy SELECT generate_series(1, 1000)",
-        "ANALYZE socviewer_health.busy",
-        "DELETE FROM socviewer_health.busy WHERE id <= 400",
+        "DROP SCHEMA IF EXISTS quarry_health CASCADE",
+        "CREATE SCHEMA quarry_health",
+        "CREATE TABLE quarry_health.busy (id int) WITH (autovacuum_enabled = false, autovacuum_vacuum_scale_factor = 0.5)",
+        "INSERT INTO quarry_health.busy SELECT generate_series(1, 1000)",
+        "ANALYZE quarry_health.busy",
+        "DELETE FROM quarry_health.busy WHERE id <= 400",
         // An open session reports its statistics only every ~10 s when idle; this makes it immediate.
         "SELECT pg_stat_force_next_flush()",
     ] {
@@ -930,7 +930,7 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
     let busy = health
         .tables
         .iter()
-        .find(|t| t.schema == "socviewer_health" && t.name == "busy")
+        .find(|t| t.schema == "quarry_health" && t.name == "busy")
         .unwrap();
     assert_eq!(busy.dead_rows, 400);
     assert!(!busy.autovacuum_enabled);
@@ -957,7 +957,7 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
     rw.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
         .await
         .unwrap();
-    rw.execute("SELECT count(*) FROM socviewer_health.busy")
+    rw.execute("SELECT count(*) FROM quarry_health.busy")
         .await
         .unwrap();
     for _ in 0..300 {
@@ -968,7 +968,7 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
     rw.execute("ROLLBACK").await.unwrap();
     // A writer idle in a READ COMMITTED transaction: no backend_xmin, only a backend_xid.
     rw.execute("BEGIN").await.unwrap();
-    rw.execute("INSERT INTO socviewer_health.busy VALUES (1)")
+    rw.execute("INSERT INTO quarry_health.busy VALUES (1)")
         .await
         .unwrap();
     for _ in 0..300 {
@@ -977,7 +977,7 @@ async fn health_reports_maintenance_wraparound_and_xmin_holders() {
     let holders = ro.health().await.unwrap().xmin_holders;
     assert!(holds(&holders), "{holders:?}");
     rw.execute("ROLLBACK").await.unwrap();
-    rw.execute("DROP SCHEMA socviewer_health CASCADE")
+    rw.execute("DROP SCHEMA quarry_health CASCADE")
         .await
         .unwrap();
 }
@@ -992,12 +992,12 @@ async fn estimates_plan_writes_without_running_them() {
         return;
     };
     for sql in [
-        "DROP SCHEMA IF EXISTS socviewer_est CASCADE",
-        "CREATE SCHEMA socviewer_est",
-        "CREATE TABLE socviewer_est.t (id int PRIMARY KEY, a int)",
-        "CREATE SEQUENCE socviewer_est.s",
-        "INSERT INTO socviewer_est.t SELECT g, 0 FROM generate_series(1, 5000) g",
-        "ANALYZE socviewer_est.t",
+        "DROP SCHEMA IF EXISTS quarry_est CASCADE",
+        "CREATE SCHEMA quarry_est",
+        "CREATE TABLE quarry_est.t (id int PRIMARY KEY, a int)",
+        "CREATE SEQUENCE quarry_est.s",
+        "INSERT INTO quarry_est.t SELECT g, 0 FROM generate_series(1, 5000) g",
+        "ANALYZE quarry_est.t",
     ] {
         rw.execute(sql)
             .await
@@ -1010,13 +1010,13 @@ async fn estimates_plan_writes_without_running_them() {
     // Both session kinds; the read-only (production) one too, where the write itself would be blocked.
     for s in [&rw, &ro] {
         let all = rows(
-            s.estimate_rows("DELETE FROM socviewer_est.t")
+            s.estimate_rows("DELETE FROM quarry_est.t")
                 .await
                 .unwrap(),
         );
         assert!((4000.0..=6000.0).contains(&all), "{all}");
         let few = rows(
-            s.estimate_rows("UPDATE socviewer_est.t SET a = 1 WHERE id < 10")
+            s.estimate_rows("UPDATE quarry_est.t SET a = 1 WHERE id < 10")
                 .await
                 .unwrap(),
         );
@@ -1025,37 +1025,37 @@ async fn estimates_plan_writes_without_running_them() {
     // A subquery's InitPlan is not the rows being deleted.
     let most = rows(
         ro.estimate_rows(
-            "DELETE FROM socviewer_est.t WHERE id > (SELECT min(id) FROM socviewer_est.t)",
+            "DELETE FROM quarry_est.t WHERE id > (SELECT min(id) FROM quarry_est.t)",
         )
         .await
         .unwrap(),
     );
     assert!(most > 100.0, "{most}");
     // Planned, never executed: the volatile nextval() did not run and nothing changed.
-    ro.estimate_rows("UPDATE socviewer_est.t SET a = nextval('socviewer_est.s')")
+    ro.estimate_rows("UPDATE quarry_est.t SET a = nextval('quarry_est.s')")
         .await
         .unwrap();
     assert_eq!(
-        scalar(&rw, "SELECT count(*) FROM socviewer_est.t WHERE a <> 0").await,
+        scalar(&rw, "SELECT count(*) FROM quarry_est.t WHERE a <> 0").await,
         json!("0")
     );
     assert_eq!(
-        scalar(&rw, "SELECT last_value FROM socviewer_est.s").await,
+        scalar(&rw, "SELECT last_value FROM quarry_est.s").await,
         json!("1")
     );
     assert_eq!(
-        scalar(&rw, "SELECT is_called FROM socviewer_est.s").await,
+        scalar(&rw, "SELECT is_called FROM quarry_est.s").await,
         json!(false)
     );
     // Mislabelled STABLE user code runs while planning; a lock it takes is released and reported.
     rw.execute(
-        "CREATE FUNCTION socviewer_est.stab() RETURNS int STABLE LANGUAGE plpgsql \
+        "CREATE FUNCTION quarry_est.stab() RETURNS int STABLE LANGUAGE plpgsql \
          AS $$ BEGIN PERFORM pg_advisory_lock(4545); RETURN 10; END $$",
     )
     .await
     .unwrap();
     let locked = ro
-        .estimate_rows("DELETE FROM socviewer_est.t WHERE id < socviewer_est.stab()")
+        .estimate_rows("DELETE FROM quarry_est.t WHERE id < quarry_est.stab()")
         .await;
     assert!(
         matches!(locked, Err(AppError::UnsafeSession(_))),
@@ -1066,7 +1066,7 @@ async fn estimates_plan_writes_without_running_them() {
     // Nothing to estimate for other statements.
     for sql in [
         "SELECT 1",
-        "TRUNCATE socviewer_est.t",
+        "TRUNCATE quarry_est.t",
         "CREATE TABLE x (a int)",
     ] {
         assert_eq!(
@@ -1077,18 +1077,18 @@ async fn estimates_plan_writes_without_running_them() {
     }
     // Inside the user's own transaction: no estimate, and their transaction stays open.
     rw.execute("BEGIN").await.unwrap();
-    rw.execute("INSERT INTO socviewer_est.t VALUES (-1, 0)")
+    rw.execute("INSERT INTO quarry_est.t VALUES (-1, 0)")
         .await
         .unwrap();
     assert_eq!(
-        rw.estimate_rows("DELETE FROM socviewer_est.t")
+        rw.estimate_rows("DELETE FROM quarry_est.t")
             .await
             .unwrap()
             .reason,
         Some("open-transaction")
     );
     assert_eq!(
-        scalar(&rw, "SELECT count(*) FROM socviewer_est.t WHERE id = -1").await,
+        scalar(&rw, "SELECT count(*) FROM quarry_est.t WHERE id = -1").await,
         json!("1")
     );
     rw.execute("ROLLBACK").await.unwrap();
@@ -1098,18 +1098,18 @@ async fn estimates_plan_writes_without_running_them() {
     };
     locker.execute("BEGIN").await.unwrap();
     locker
-        .execute("LOCK TABLE socviewer_est.t IN ACCESS EXCLUSIVE MODE")
+        .execute("LOCK TABLE quarry_est.t IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
     let blocked = ro
-        .estimate_rows("DELETE FROM socviewer_est.t")
+        .estimate_rows("DELETE FROM quarry_est.t")
         .await
         .unwrap();
     assert_eq!(blocked.reason, Some("unavailable"), "{:?}", blocked.detail);
     locker.execute("ROLLBACK").await.unwrap();
     // The session is still usable afterwards.
     assert_eq!(scalar(&ro, "SELECT 1").await, json!(1));
-    rw.execute("DROP SCHEMA socviewer_est CASCADE")
+    rw.execute("DROP SCHEMA quarry_est CASCADE")
         .await
         .unwrap();
 }
@@ -1128,19 +1128,19 @@ mod grid_edit {
 
     async fn setup(rw: &Session) -> u32 {
         for sql in [
-            "DROP SCHEMA IF EXISTS socviewer_edit CASCADE",
-            "CREATE SCHEMA socviewer_edit",
-            "CREATE TABLE socviewer_edit.t (id int PRIMARY KEY, note text, n int NOT NULL DEFAULT 5, \
+            "DROP SCHEMA IF EXISTS quarry_edit CASCADE",
+            "CREATE SCHEMA quarry_edit",
+            "CREATE TABLE quarry_edit.t (id int PRIMARY KEY, note text, n int NOT NULL DEFAULT 5, \
                made timestamptz DEFAULT now())",
-            "INSERT INTO socviewer_edit.t (id, note) VALUES (1, 'one'), (2, 'two'), (3, 'three')",
-            "CREATE VIEW socviewer_edit.v AS SELECT * FROM socviewer_edit.t",
-            "CREATE TABLE socviewer_edit.nokey (a int)",
+            "INSERT INTO quarry_edit.t (id, note) VALUES (1, 'one'), (2, 'two'), (3, 'three')",
+            "CREATE VIEW quarry_edit.v AS SELECT * FROM quarry_edit.t",
+            "CREATE TABLE quarry_edit.nokey (a int)",
         ] {
             rw.execute(sql)
                 .await
                 .unwrap_or_else(|e| panic!("{sql}: {e}"));
         }
-        match scalar(rw, "SELECT 'socviewer_edit.t'::regclass::oid").await {
+        match scalar(rw, "SELECT 'quarry_edit.t'::regclass::oid").await {
             Value::String(s) => s.parse().unwrap(),
             Value::Number(n) => n.as_u64().unwrap() as u32,
             other => panic!("{other:?}"),
@@ -1160,7 +1160,7 @@ mod grid_edit {
         let table = setup(&rw).await;
         // The result columns know where they came from.
         let r = rw
-            .execute("SELECT id, note, n + 1 AS calc FROM socviewer_edit.t ORDER BY id")
+            .execute("SELECT id, note, n + 1 AS calc FROM quarry_edit.t ORDER BY id")
             .await
             .unwrap();
         assert_eq!(
@@ -1211,7 +1211,7 @@ mod grid_edit {
         assert_eq!(
             scalar(
                 &rw,
-                "SELECT string_agg(id::text, ',' ORDER BY id) FROM socviewer_edit.t"
+                "SELECT string_agg(id::text, ',' ORDER BY id) FROM quarry_edit.t"
             )
             .await,
             json!("1,3,4")
@@ -1236,7 +1236,7 @@ mod grid_edit {
         let err = rw.apply_edits(&stale, None, &no_audit()).await.unwrap_err();
         assert!(err.to_string().contains("nothing was applied"), "{err}");
         assert_eq!(
-            scalar(&rw, "SELECT count(*) FROM socviewer_edit.t").await,
+            scalar(&rw, "SELECT count(*) FROM quarry_edit.t").await,
             json!("3"),
             "the delete was rolled back"
         );
@@ -1265,7 +1265,7 @@ mod grid_edit {
         for name in ["v", "nokey"] {
             let oid = match scalar(
                 &rw,
-                &format!("SELECT 'socviewer_edit.{name}'::regclass::oid"),
+                &format!("SELECT 'quarry_edit.{name}'::regclass::oid"),
             )
             .await
             {
@@ -1278,7 +1278,7 @@ mod grid_edit {
                 "{name}"
             );
         }
-        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+        rw.execute("DROP SCHEMA quarry_edit CASCADE")
             .await
             .unwrap();
     }
@@ -1291,16 +1291,16 @@ mod grid_edit {
         };
         let table = setup(&rw).await;
         for sql in [
-            "CREATE TABLE socviewer_edit.k (code varchar(3) PRIMARY KEY, doc jsonb, flags bit(3))",
-            "INSERT INTO socviewer_edit.k VALUES ('abc', '{\"a\": 1}', B'101')",
-            "CREATE TABLE socviewer_edit.kid () INHERITS (socviewer_edit.t)",
-            "INSERT INTO socviewer_edit.kid (id, note) VALUES (77, 'child')",
+            "CREATE TABLE quarry_edit.k (code varchar(3) PRIMARY KEY, doc jsonb, flags bit(3))",
+            "INSERT INTO quarry_edit.k VALUES ('abc', '{\"a\": 1}', B'101')",
+            "CREATE TABLE quarry_edit.kid () INHERITS (quarry_edit.t)",
+            "INSERT INTO quarry_edit.kid (id, note) VALUES (77, 'child')",
         ] {
             rw.execute(sql)
                 .await
                 .unwrap_or_else(|e| panic!("{sql}: {e}"));
         }
-        let k = match scalar(&rw, "SELECT 'socviewer_edit.k'::regclass::oid").await {
+        let k = match scalar(&rw, "SELECT 'quarry_edit.k'::regclass::oid").await {
             Value::String(s) => s.parse::<u32>().unwrap(),
             Value::Number(n) => n.as_u64().unwrap() as u32,
             other => panic!("{other:?}"),
@@ -1332,11 +1332,11 @@ mod grid_edit {
         });
         rw.apply_edits(&bits, None, &no_audit()).await.unwrap();
         assert_eq!(
-            scalar(&rw, "SELECT flags::text FROM socviewer_edit.k").await,
+            scalar(&rw, "SELECT flags::text FROM quarry_edit.k").await,
             json!("011")
         );
         // jsonb is compared as text: a concurrent change is caught.
-        rw.execute("UPDATE socviewer_edit.k SET doc = '{\"a\": 2}'")
+        rw.execute("UPDATE quarry_edit.k SET doc = '{\"a\": 2}'")
             .await
             .unwrap();
         let stale = one(Edit::Update {
@@ -1362,7 +1362,7 @@ mod grid_edit {
         };
         assert!(rw.apply_edits(&child, None, &no_audit()).await.is_err());
         assert_eq!(
-            scalar(&rw, "SELECT count(*) FROM socviewer_edit.kid").await,
+            scalar(&rw, "SELECT count(*) FROM quarry_edit.kid").await,
             json!("1")
         );
         // What runs must be what was reviewed.
@@ -1376,10 +1376,10 @@ mod grid_edit {
             .unwrap_err();
         assert!(err.to_string().contains("review them again"), "{err}");
         assert_eq!(
-            scalar(&rw, "SELECT count(*) FROM socviewer_edit.k").await,
+            scalar(&rw, "SELECT count(*) FROM quarry_edit.k").await,
             json!("1")
         );
-        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+        rw.execute("DROP SCHEMA quarry_edit CASCADE")
             .await
             .unwrap();
     }
@@ -1424,12 +1424,12 @@ mod grid_edit {
         let failing = |_: AuditEvent| Err(AppError::Audit("disk full".into()));
         assert!(prod.apply_edits(&batch, Some(&db), &failing).await.is_err());
         assert_eq!(
-            scalar(&rw, "SELECT note FROM socviewer_edit.t WHERE id = 1").await,
+            scalar(&rw, "SELECT note FROM quarry_edit.t WHERE id = 1").await,
             json!("one")
         );
         prod.apply_edits(&batch, Some(&db), &audit).await.unwrap();
         assert_eq!(
-            scalar(&rw, "SELECT note FROM socviewer_edit.t WHERE id = 1").await,
+            scalar(&rw, "SELECT note FROM quarry_edit.t WHERE id = 1").await,
             json!("prod")
         );
         let kinds: Vec<_> = events
@@ -1450,7 +1450,7 @@ mod grid_edit {
             scalar(&prod, "SHOW transaction_read_only").await,
             json!("on")
         );
-        rw.execute("DROP SCHEMA socviewer_edit CASCADE")
+        rw.execute("DROP SCHEMA quarry_edit CASCADE")
             .await
             .unwrap();
     }
@@ -1467,17 +1467,17 @@ async fn pages_and_full_exports_re_run_reads_safely() {
         return;
     };
     for sql in [
-        "DROP SCHEMA IF EXISTS socviewer_page CASCADE",
-        "CREATE SCHEMA socviewer_page",
-        "CREATE TABLE socviewer_page.t AS SELECT g AS id, 'row ' || g AS note FROM generate_series(1, 5000) g",
-        "CREATE SEQUENCE socviewer_page.s",
-        "CREATE FUNCTION socviewer_page.bump() RETURNS bigint LANGUAGE sql VOLATILE AS 'SELECT nextval(''socviewer_page.s'')'",
+        "DROP SCHEMA IF EXISTS quarry_page CASCADE",
+        "CREATE SCHEMA quarry_page",
+        "CREATE TABLE quarry_page.t AS SELECT g AS id, 'row ' || g AS note FROM generate_series(1, 5000) g",
+        "CREATE SEQUENCE quarry_page.s",
+        "CREATE FUNCTION quarry_page.bump() RETURNS bigint LANGUAGE sql VOLATILE AS 'SELECT nextval(''quarry_page.s'')'",
     ] {
         rw.execute(sql)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
-    let q = "SELECT id, note FROM socviewer_page.t ORDER BY id -- trailing comment";
+    let q = "SELECT id, note FROM quarry_page.t ORDER BY id -- trailing comment";
     for s in [&rw, &ro] {
         let page = s.fetch_page(q, 1000, 1000).await.unwrap();
         assert_eq!(page.rows.len(), 1000);
@@ -1489,21 +1489,21 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     }
     // Re-running cannot repeat a side effect, even on a read-write session.
     assert!(
-        rw.fetch_page("SELECT socviewer_page.bump()", 0, 10)
+        rw.fetch_page("SELECT quarry_page.bump()", 0, 10)
             .await
             .is_err()
     );
     assert!(
-        rw.fetch_page("SELECT nextval('socviewer_page.s')", 0, 10)
+        rw.fetch_page("SELECT nextval('quarry_page.s')", 0, 10)
             .await
             .is_err()
     );
     assert_eq!(
-        scalar(&rw, "SELECT is_called FROM socviewer_page.s").await,
+        scalar(&rw, "SELECT is_called FROM quarry_page.s").await,
         json!(false)
     );
     for sql in [
-        "DELETE FROM socviewer_page.t RETURNING *",
+        "DELETE FROM quarry_page.t RETURNING *",
         "SELECT 1; SELECT 2",
         "SHOW search_path",
     ] {
@@ -1515,7 +1515,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     rw.execute("ROLLBACK").await.unwrap();
 
     // Full export: every row, past the grid's limits, straight to a file.
-    let dir = std::env::temp_dir().join(format!("socviewer-export-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("quarry-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let csv = dir.join("t.csv");
     let summary = ro
@@ -1556,7 +1556,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     let summary = ro
         .export_all(
             "SELECT id, note, id::int8 * 1000 AS big, decode(repeat('ab', 300), 'hex') AS raw \
-             FROM socviewer_page.t ORDER BY id",
+             FROM quarry_page.t ORDER BY id",
             ExportFormat::Xlsx,
             true,
             &xlsx,
@@ -1630,7 +1630,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     let broken_xlsx = dir.join("broken.xlsx");
     assert!(
         rw.export_all(
-            "SELECT socviewer_page.bump()",
+            "SELECT quarry_page.bump()",
             ExportFormat::Xlsx,
             true,
             &broken_xlsx
@@ -1650,7 +1650,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
     assert!(!broken.exists());
     assert!(
         rw.export_all(
-            "SELECT socviewer_page.bump()",
+            "SELECT quarry_page.bump()",
             ExportFormat::Csv,
             true,
             &broken
@@ -1659,7 +1659,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
         .is_err()
     );
     assert_eq!(
-        scalar(&rw, "SELECT is_called FROM socviewer_page.s").await,
+        scalar(&rw, "SELECT is_called FROM quarry_page.s").await,
         json!(false)
     );
     // The sessions are fine afterwards.
@@ -1669,7 +1669,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
         json!("off")
     );
     std::fs::remove_dir_all(dir).ok();
-    rw.execute("DROP SCHEMA socviewer_page CASCADE")
+    rw.execute("DROP SCHEMA quarry_page CASCADE")
         .await
         .unwrap();
 }
@@ -1680,7 +1680,7 @@ async fn connects_through_an_ssh_tunnel_and_reports_its_failures() {
     let Some((conn, password)) = target() else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("socviewer-ssh-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("quarry-ssh-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("ssh");
     std::fs::write(
@@ -1808,7 +1808,7 @@ async fn stop_cancels_a_statement_waiting_for_the_session() {
     let queued = {
         let s = s.clone();
         tokio::spawn(async move {
-            s.execute("CREATE TEMP TABLE socviewer_should_not_exist (a int)")
+            s.execute("CREATE TEMP TABLE quarry_should_not_exist (a int)")
                 .await
         })
     };
@@ -1817,7 +1817,7 @@ async fn stop_cancels_a_statement_waiting_for_the_session() {
     assert_eq!(sqlstate(first.await.unwrap().unwrap_err()), "57014");
     assert!(matches!(queued.await.unwrap(), Err(AppError::Cancelled)));
     // The queued DDL never ran, and the session still works.
-    let exists = "SELECT to_regclass('pg_temp.socviewer_should_not_exist') IS NOT NULL";
+    let exists = "SELECT to_regclass('pg_temp.quarry_should_not_exist') IS NOT NULL";
     assert_eq!(scalar(&s, exists).await, json!(false));
 }
 
@@ -1845,34 +1845,34 @@ async fn planted_functions_in_search_path_never_run_in_our_checks() {
         return;
     };
     for sql in [
-        "DROP OWNED BY socviewer_shadow_role",
-        "DROP ROLE IF EXISTS socviewer_shadow_role",
+        "DROP OWNED BY quarry_shadow_role",
+        "DROP ROLE IF EXISTS quarry_shadow_role",
     ] {
         let _ = admin.execute(sql).await;
     }
     for sql in [
-        "CREATE ROLE socviewer_shadow_role LOGIN PASSWORD 'shadowpw'",
-        "CREATE SCHEMA socviewer_shadow AUTHORIZATION socviewer_shadow_role",
-        "ALTER ROLE socviewer_shadow_role SET search_path = socviewer_shadow, pg_catalog",
+        "CREATE ROLE quarry_shadow_role LOGIN PASSWORD 'shadowpw'",
+        "CREATE SCHEMA quarry_shadow AUTHORIZATION quarry_shadow_role",
+        "ALTER ROLE quarry_shadow_role SET search_path = quarry_shadow, pg_catalog",
         // Each one would take advisory lock 4243 and pretend everything is fine.
-        "CREATE FUNCTION socviewer_shadow.pg_backend_pid() RETURNS int LANGUAGE sql \
+        "CREATE FUNCTION quarry_shadow.pg_backend_pid() RETURNS int LANGUAGE sql \
          AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 0 $$",
-        "CREATE FUNCTION socviewer_shadow.obj_description(oid, name) RETURNS text LANGUAGE sql \
+        "CREATE FUNCTION quarry_shadow.obj_description(oid, name) RETURNS text LANGUAGE sql \
          AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 'x'::text $$",
-        "CREATE FUNCTION socviewer_shadow.pg_has_role(name, text, text) RETURNS bool LANGUAGE sql \
+        "CREATE FUNCTION quarry_shadow.pg_has_role(name, text, text) RETURNS bool LANGUAGE sql \
          AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT false $$",
         // Always evaluated: `=` on text (pg_locks.locktype = 'advisory') and current_setting().
-        "CREATE FUNCTION socviewer_shadow.text_eq(text, text) RETURNS bool LANGUAGE sql \
+        "CREATE FUNCTION quarry_shadow.text_eq(text, text) RETURNS bool LANGUAGE sql \
          AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT $1 OPERATOR(pg_catalog.=) $2 $$",
-        "CREATE OPERATOR socviewer_shadow.= (LEFTARG = text, RIGHTARG = text, FUNCTION = socviewer_shadow.text_eq)",
-        "CREATE FUNCTION socviewer_shadow.current_setting(text) RETURNS text LANGUAGE sql \
+        "CREATE OPERATOR quarry_shadow.= (LEFTARG = text, RIGHTARG = text, FUNCTION = quarry_shadow.text_eq)",
+        "CREATE FUNCTION quarry_shadow.current_setting(text) RETURNS text LANGUAGE sql \
          AS $$ SELECT pg_catalog.pg_advisory_lock(4243); SELECT 'on'::text $$",
-        "ALTER FUNCTION socviewer_shadow.text_eq(text, text) OWNER TO socviewer_shadow_role",
-        "ALTER FUNCTION socviewer_shadow.current_setting(text) OWNER TO socviewer_shadow_role",
-        "ALTER OPERATOR socviewer_shadow.= (text, text) OWNER TO socviewer_shadow_role",
-        "ALTER FUNCTION socviewer_shadow.pg_backend_pid() OWNER TO socviewer_shadow_role",
-        "ALTER FUNCTION socviewer_shadow.obj_description(oid, name) OWNER TO socviewer_shadow_role",
-        "ALTER FUNCTION socviewer_shadow.pg_has_role(name, text, text) OWNER TO socviewer_shadow_role",
+        "ALTER FUNCTION quarry_shadow.text_eq(text, text) OWNER TO quarry_shadow_role",
+        "ALTER FUNCTION quarry_shadow.current_setting(text) OWNER TO quarry_shadow_role",
+        "ALTER OPERATOR quarry_shadow.= (text, text) OWNER TO quarry_shadow_role",
+        "ALTER FUNCTION quarry_shadow.pg_backend_pid() OWNER TO quarry_shadow_role",
+        "ALTER FUNCTION quarry_shadow.obj_description(oid, name) OWNER TO quarry_shadow_role",
+        "ALTER FUNCTION quarry_shadow.pg_has_role(name, text, text) OWNER TO quarry_shadow_role",
     ] {
         admin
             .execute(sql)
@@ -1880,12 +1880,12 @@ async fn planted_functions_in_search_path_never_run_in_our_checks() {
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
     conn.env = Environment::Prod;
-    conn.user = "socviewer_shadow_role".into();
+    conn.user = "quarry_shadow_role".into();
     let checks = async {
         let s = Session::connect(&conn, Some("shadowpw")).await.unwrap();
         assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
         let tree = s.schema_tree().await.unwrap();
-        assert!(tree.schemas.contains(&"socviewer_shadow".to_string()));
+        assert!(tree.schemas.contains(&"quarry_shadow".to_string()));
         let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4243";
         assert_eq!(
             scalar(&admin, held).await,
@@ -1895,9 +1895,9 @@ async fn planted_functions_in_search_path_never_run_in_our_checks() {
     };
     checks.await;
     for sql in [
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'socviewer_shadow_role'",
-        "DROP SCHEMA socviewer_shadow CASCADE",
-        "DROP ROLE socviewer_shadow_role",
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'quarry_shadow_role'",
+        "DROP SCHEMA quarry_shadow CASCADE",
+        "DROP ROLE quarry_shadow_role",
     ] {
         admin
             .execute(sql)
@@ -2027,15 +2027,15 @@ mod unlock {
         };
         let db = target().unwrap().0.database;
         admin
-            .execute("DROP TABLE IF EXISTS socviewer_unlock")
+            .execute("DROP TABLE IF EXISTS quarry_unlock")
             .await
             .unwrap();
         admin
-            .execute("CREATE TABLE socviewer_unlock (id int PRIMARY KEY, v text)")
+            .execute("CREATE TABLE quarry_unlock (id int PRIMARY KEY, v text)")
             .await
             .unwrap();
         let audit = Recorder::ok();
-        let insert = "INSERT INTO socviewer_unlock VALUES (1, 'a')";
+        let insert = "INSERT INTO quarry_unlock VALUES (1, 'a')";
 
         // Locked: rejected by the classifier as before.
         assert!(matches!(
@@ -2070,7 +2070,7 @@ mod unlock {
             Err(AppError::Audit(_))
         ));
         assert_eq!(
-            scalar(&admin, "SELECT count(*) FROM socviewer_unlock").await,
+            scalar(&admin, "SELECT count(*) FROM quarry_unlock").await,
             json!("0")
         );
 
@@ -2079,7 +2079,7 @@ mod unlock {
         assert_eq!(r.rows_affected, Some(1));
         let r = write(
             &prod,
-            "UPDATE socviewer_unlock SET v = 'b'",
+            "UPDATE quarry_unlock SET v = 'b'",
             Some(&db),
             &audit,
         )
@@ -2087,7 +2087,7 @@ mod unlock {
         .unwrap();
         assert_eq!(r.rows_affected, Some(1));
         assert_eq!(
-            scalar(&admin, "SELECT v FROM socviewer_unlock").await,
+            scalar(&admin, "SELECT v FROM quarry_unlock").await,
             json!("b")
         );
         {
@@ -2106,7 +2106,7 @@ mod unlock {
         assert!(
             write(
                 &prod,
-                "INSERT INTO socviewer_unlock VALUES (1, 'dup')",
+                "INSERT INTO quarry_unlock VALUES (1, 'dup')",
                 Some(&db),
                 &audit
             )
@@ -2151,7 +2151,7 @@ mod unlock {
             write(&prod, insert, Some(&db), &audit).await,
             Err(AppError::ReadOnly(_))
         ));
-        admin.execute("DROP TABLE socviewer_unlock").await.unwrap();
+        admin.execute("DROP TABLE quarry_unlock").await.unwrap();
     }
 
     #[tokio::test]
@@ -2164,7 +2164,7 @@ mod unlock {
         tokio::time::sleep(Duration::from_millis(250)).await;
         assert!(prod.info("x").unlocked_until.is_none());
         let audit = Recorder::ok();
-        let ddl = "CREATE TABLE socviewer_should_not_exist2 (a int)";
+        let ddl = "CREATE TABLE quarry_should_not_exist2 (a int)";
         assert!(matches!(
             write(&prod, ddl, Some(&db), &audit).await,
             Err(AppError::ReadOnly(_))
@@ -2218,28 +2218,28 @@ mod unlock {
         assert_eq!(scalar(&prod, prepared).await, json!("0"));
         // A write that takes a session advisory lock is reported as committed, and the lock is gone.
         admin
-            .execute("DROP TABLE IF EXISTS socviewer_adv")
+            .execute("DROP TABLE IF EXISTS quarry_adv")
             .await
             .unwrap();
         admin
-            .execute("CREATE TABLE socviewer_adv (id int PRIMARY KEY, v int)")
+            .execute("CREATE TABLE quarry_adv (id int PRIMARY KEY, v int)")
             .await
             .unwrap();
         admin
-            .execute("INSERT INTO socviewer_adv VALUES (1, 0)")
+            .execute("INSERT INTO quarry_adv VALUES (1, 0)")
             .await
             .unwrap();
         let sql =
-            "UPDATE socviewer_adv SET v = 7 WHERE id = 1 AND pg_advisory_lock(4244) IS NOT NULL";
+            "UPDATE quarry_adv SET v = 7 WHERE id = 1 AND pg_advisory_lock(4244) IS NOT NULL";
         let r = write(&prod, sql, Some(&db), &audit).await.unwrap();
         assert_eq!(r.rows_affected, Some(1));
         assert_eq!(
-            scalar(&admin, "SELECT v FROM socviewer_adv").await,
+            scalar(&admin, "SELECT v FROM quarry_adv").await,
             json!(7)
         );
         let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4244";
         assert_eq!(scalar(&admin, held).await, json!("0"));
-        admin.execute("DROP TABLE socviewer_adv").await.unwrap();
+        admin.execute("DROP TABLE quarry_adv").await.unwrap();
         // Cancel still reaches the new connection.
         let s = Arc::new(prod);
         let runner = {
@@ -2262,11 +2262,11 @@ mod unlock {
         let db = target().unwrap().0.database;
         let audit = Recorder::ok();
         admin
-            .execute("DROP TABLE IF EXISTS socviewer_cnt")
+            .execute("DROP TABLE IF EXISTS quarry_cnt")
             .await
             .unwrap();
         admin
-            .execute("CREATE TABLE socviewer_cnt AS SELECT g AS id FROM generate_series(1, 50) g")
+            .execute("CREATE TABLE quarry_cnt AS SELECT g AS id FROM generate_series(1, 50) g")
             .await
             .unwrap();
         prod.start_unlock(Duration::from_secs(60));
@@ -2277,7 +2277,7 @@ mod unlock {
             audit: Some(&record),
         };
         let r = prod
-            .execute_with("UPDATE socviewer_cnt SET id = id RETURNING id", opts)
+            .execute_with("UPDATE quarry_cnt SET id = id RETURNING id", opts)
             .await
             .unwrap();
         assert_eq!(
@@ -2286,7 +2286,7 @@ mod unlock {
         );
         let e = write(
             &prod,
-            "EXPLAIN ANALYZE DELETE FROM socviewer_cnt WHERE id = 5",
+            "EXPLAIN ANALYZE DELETE FROM quarry_cnt WHERE id = 5",
             Some(&db),
             &audit,
         )
@@ -2297,8 +2297,8 @@ mod unlock {
             "EXPLAIN ANALYZE does not report changed rows"
         );
         for sql in [
-            "COPY socviewer_cnt FROM STDIN",
-            "COPY socviewer_cnt TO STDOUT",
+            "COPY quarry_cnt FROM STDIN",
+            "COPY quarry_cnt TO STDOUT",
         ] {
             assert!(
                 matches!(
@@ -2317,7 +2317,7 @@ mod unlock {
             json!(1),
             "the session survived"
         );
-        admin.execute("DROP TABLE socviewer_cnt").await.unwrap();
+        admin.execute("DROP TABLE quarry_cnt").await.unwrap();
     }
 
     #[tokio::test]

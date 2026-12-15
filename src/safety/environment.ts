@@ -15,7 +15,7 @@ export function isReadOnly(c: Connection, unlocks: Unlocks, now = Date.now()): b
   return c.readOnly;
 }
 
-/** "SOCRadar Platform / EU Region" - shown everywhere so two `prod`s in different groups never look alike (ADR-0007). */
+/** "Acme Platform / EU Region" - shown everywhere so two `prod`s in different groups never look alike (ADR-0007). */
 export function groupPath(groups: Group[], id: string): string {
   const names: string[] = [];
   const seen = new Set<string>();

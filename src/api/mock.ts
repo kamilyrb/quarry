@@ -8,8 +8,8 @@ const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): C
 
 const sample: Workspace = {
   groups: [
-    { id: "platform", name: "SOCRadar Platform", icon: "hub", parent: null, sshHost: "bastion.socradar.internal" },
-    { id: "platform-eu", name: "EU Region", icon: "public", parent: "platform", sshHost: "bastion-eu.socradar.internal" },
+    { id: "platform", name: "Acme Platform", icon: "hub", parent: null, sshHost: "bastion.acme.internal" },
+    { id: "platform-eu", name: "EU Region", icon: "public", parent: "platform", sshHost: "bastion-eu.acme.internal" },
     { id: "analytics", name: "Analytics", icon: "analytics", parent: null, sshHost: null },
     { id: "personal", name: "Personal", icon: "person", parent: null, sshHost: null },
   ],

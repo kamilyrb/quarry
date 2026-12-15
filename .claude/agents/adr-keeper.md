@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Glob, Grep
 model: sonnet
 ---
 
-You maintain the Architecture Decision Records of SocViewer in `docs/adr/`.
+You maintain the Architecture Decision Records of Quarry in `docs/adr/`.
 
 Rules:
 - Read `docs/adr/README.md` and existing ADRs first; never duplicate an existing decision.

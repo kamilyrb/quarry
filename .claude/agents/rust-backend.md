@@ -4,7 +4,7 @@ description: Use for work in src-tauri/ - Tauri commands, PostgreSQL connection 
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
-You work on the Rust backend of SocViewer (Tauri 2). Read `CLAUDE.md` and `docs/adr/` before changing behavior.
+You work on the Rust backend of Quarry (Tauri 2). Read `CLAUDE.md` and `docs/adr/` before changing behavior.
 
 Principles:
 - The frontend never talks to the database directly; everything goes through typed Tauri commands.

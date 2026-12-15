@@ -3293,6 +3293,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "quarry"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fallible-iterator 0.2.0",
+ "futures-util",
+ "keyring",
+ "native-tls",
+ "pg_query",
+ "postgres-native-tls",
+ "postgres-protocol",
+ "rusqlite",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3939,31 +3964,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "socviewer"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fallible-iterator 0.2.0",
- "futures-util",
- "keyring",
- "native-tls",
- "pg_query",
- "postgres-native-tls",
- "postgres-protocol",
- "rusqlite",
- "rust_xlsxwriter",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "thiserror 2.0.21",
- "tokio",
- "tokio-postgres",
- "uuid",
 ]
 
 [[package]]

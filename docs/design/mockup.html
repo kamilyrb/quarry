@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SocViewer Mockup</title>
+<title>Quarry Mockup</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,500;8..144,600;8..144,700&family=JetBrains+Mono:wght@400;500&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400,0..1,0&display=swap" rel="stylesheet">
@@ -335,7 +335,7 @@ table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mo
 
   <!-- Top app bar -->
   <header class="topbar">
-    <div class="logo"><span class="mark"><span class="ms sm">database</span></span>SocViewer</div>
+    <div class="logo"><span class="mark"><span class="ms sm">database</span></span>Quarry</div>
     <button class="conn-chip" id="connChip" title="Active connection"><span class="dot"></span><span id="connChipLbl">dev</span><span class="ms sm">expand_more</span></button>
     <div class="search" id="searchBtn"><span class="ms">search</span>Search tables, queries or commands<kbd>⌘K</kbd></div>
     <span class="countdown" id="countdown"></span>
@@ -495,8 +495,8 @@ table.grid { border-collapse: separate; border-spacing: 0; font: 12.5px var(--mo
 /* ================= Data ================= */
 // Connection groups: nestable folders. A group can carry shared settings (SSH tunnel, default user) inherited by its connections.
 const GROUPS = [
-  { id: "platform", name: "SOCRadar Platform", icon: "hub", parent: null, ssh: "bastion.socradar.internal" },
-  { id: "platform-eu", name: "EU Region", icon: "public", parent: "platform", ssh: "bastion-eu.socradar.internal" },
+  { id: "platform", name: "Acme Platform", icon: "hub", parent: null, ssh: "bastion.acme.internal" },
+  { id: "platform-eu", name: "EU Region", icon: "public", parent: "platform", ssh: "bastion-eu.acme.internal" },
   { id: "analytics", name: "Analytics", icon: "analytics", parent: null },
   { id: "personal", name: "Personal", icon: "person", parent: null },
 ];
@@ -726,7 +726,7 @@ function renderDrawer() {
       <div class="set"><div class="row">Write unlock duration<span class="sp"></span><select class="sel" id="unlockSel">${[5, 10, 15, 30].map(m => `<option ${m === st.unlockMin ? "selected" : ""}>${m}</option>`).join("")}</select> min</div></div>
       <div class="set"><div class="row">Block DELETE/UPDATE without WHERE on production<span class="sp"></span><span class="switch ${st.blockNoWhere ? "on" : ""}" data-sw="blockNoWhere"></span></div></div>
       <div class="set"><div class="row">Confirm risky statements on staging<span class="sp"></span><span class="switch ${st.confirmStaging ? "on" : ""}" data-sw="confirmStaging"></span></div></div>
-      <div class="set"><div class="row">Audit log<span class="sp"></span><span class="chip"><span class="ms">folder_open</span>~/.socviewer/audit</span></div><small>Every production write: time, user, SQL, affected rows.</small></div>
+      <div class="set"><div class="row">Audit log<span class="sp"></span><span class="chip"><span class="ms">folder_open</span>~/.quarry/audit</span></div><small>Every production write: time, user, SQL, affected rows.</small></div>
       <div class="group-lbl">Queries</div>
       <div class="set"><div class="row">Default row limit<span class="sp"></span><select class="sel"><option>500</option><option>1000</option></select></div></div>
       <div class="set"><div class="row">Statement timeout (production)<span class="sp"></span><select class="sel"><option>30 s</option><option>2 min</option></select></div></div>
@@ -1186,7 +1186,7 @@ function openNewConn(gid = "platform") {
   $("ncHost").oninput = (e) => { if (/prod|prd|live/i.test(e.target.value) && st.env !== "prod") { st.env = "prod"; upd(); snack("shield_lock", "Host name contains 'prod': environment set to PROD"); } };
   $("roSw").onclick = () => { if (st.env === "prod") { snack("lock", "Production connections can't be made writable"); return; } st.ro = !st.ro; upd(); };
   $("testBtn").onclick = () => snack("check_circle", "Connected · PostgreSQL 17.2 · 24 ms");
-  $("roleSql").onclick = (e) => { e.preventDefault(); closeDialog(); newConsole("local", "CREATE ROLE socviewer_ro LOGIN PASSWORD '...';\nGRANT CONNECT ON DATABASE app_prod TO socviewer_ro;\nGRANT USAGE ON SCHEMA public TO socviewer_ro;\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO socviewer_ro;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO socviewer_ro;\nALTER ROLE socviewer_ro SET default_transaction_read_only = on;", "read-only role"); };
+  $("roleSql").onclick = (e) => { e.preventDefault(); closeDialog(); newConsole("local", "CREATE ROLE quarry_ro LOGIN PASSWORD '...';\nGRANT CONNECT ON DATABASE app_prod TO quarry_ro;\nGRANT USAGE ON SCHEMA public TO quarry_ro;\nGRANT SELECT ON ALL TABLES IN SCHEMA public TO quarry_ro;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO quarry_ro;\nALTER ROLE quarry_ro SET default_transaction_read_only = on;", "read-only role"); };
   $("saveConn").onclick = () => {
     const id = "c" + (++seq), g = $("ncGroup").value;
     CONNS.push({ id, name: $("ncName").value || "new", group: g, env: st.env, host: ($("ncHost").value || "db.example.com") + ":5432", db: $("ncDb").value || "postgres", user: "kamil", ver: "17.2" });
@@ -1282,7 +1282,7 @@ setInterval(() => {
 
 document.fonts?.ready.then(measure);
 measure();
-log("info", "Connected to SOCRadar Platform / dev · PostgreSQL 17.2 · 3 ms");
+log("info", "Connected to Acme Platform / dev · PostgreSQL 17.2 · 3 ms");
 log("ok", "30 rows · 14 ms");
 renderAll();
 </script>
