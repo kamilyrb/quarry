@@ -100,7 +100,9 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
-2. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
+2. Uygulama içi **Ask paneli** (ADR-0035, karar verildi, kod yok): SQL üret / açıkla / hatayı düzelt; seçilebilir
+   sağlayıcı, ilk uygulama Claude API. MCP araçlarını kullanır.
+2a. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
    ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
    İnceleme bulguları kapatıldı (mühürlü izin, dosyadaki seviyeye güvenmeme, sunucu dosyası fonksiyonları);
    kalan riskler ADR-0034'te. Gerçek macOS keychain'de elle deneme hâlâ yapılmadı.
