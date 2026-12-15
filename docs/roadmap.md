@@ -5,8 +5,9 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 ## Durum (2026-12-15) — yeni oturum buradan devam eder
 
 **Son değişiklik:** proje adı SocViewer → **Quarry** (ADR-0031), private GitHub reposu `kamilyrb/quarry`.
-**Yeni yön (ADR-0032):** Quarry çoklu veritabanı aracı olacak. Sıradaki iş **Faz M** (aşağıda): önce driver
-soyutlaması, sonra MySQL / MariaDB, sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
+**Yeni yön (ADR-0032):** Quarry çoklu veritabanı aracı olacak. **Faz M adım 1 bitti** (driver soyutlaması,
+ADR-0033, `claude/driver-abstraction-574014` dalında, Kamil'in incelemesini bekliyor); sıradaki **MySQL / MariaDB**,
+sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
 - **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
@@ -73,11 +74,19 @@ soyutlaması, sonra MySQL / MariaDB, sonra MongoDB. Faz 3 ve sonrası bunun üst
   (satır, kolon, 32.767 karakter) hata verir, kesmez. db-safety-reviewer'dan geçti. Native uygulamada
   yüklü satırlarla denendi (native "Kaydet" dialogu dahil); "All rows" XLSX da native'de denendi.
   Bilinen risk: temp dizini dolarsa `rust_xlsxwriter` panic eder → uygulama kapanır (upstream).
-- Testler: **123 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **86 frontend**. Tüm ADR'ler kabul edildi
+- **Driver soyutlaması** (ADR-0032, ADR-0033; `src-tauri/src/driver.rs`): `Driver` trait'i (bağlan, oturum bilgisi,
+  çalıştır, iptal, metadata ağacı, write unlock) + motor üzerinden dispatch eden `driver::Session` enum'u;
+  `classify` / `mask` / `capabilities` motor başına. Bağlantıda `engine` alanı (yoksa `postgres`). İsteğe bağlı
+  özellikler (`estimate`, `health`, `grid-edit`, `diagram`, `structure`, `paging`, `full-export`) yetenek listesinde;
+  backend yeteneği olmayan motoru reddeder, frontend `supports()` ile gizler (`list_engines`). Davranış değişmedi;
+  PostgreSQL kodu `db/` altında yerinde. db-safety-reviewer'dan geçti.
+- Testler: **127 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **88 frontend**. Tüm ADR'ler kabul edildi
   (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
-0. **Faz M, adım 1:** PostgreSQL kodunu davranış değiştirmeden driver soyutlamasının arkasına taşı (ADR-0032).
+0. **Faz M, adım 2: MySQL / MariaDB** (kendi ADR'ı). İlk iş: motor bağımsız güvenlik mantığını (mod kararı, unlock
+   durumu, prod yazmasında onay + audit) `db::Session`'dan ortak katmana al (ADR-0033 §4), sonra driver'ı yaz; motor
+   değişikliğinin açık reddi ve read-only garanti gücü uyarısı da bu adımda.
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
@@ -135,7 +144,7 @@ soyutlaması, sonra MySQL / MariaDB, sonra MongoDB. Faz 3 ve sonrası bunun üst
 
 | Özellik | Zorluk | Not |
 |---|---|---|
-| Driver soyutlaması, yetenek listesi, bağlantıda `engine` alanı | 🔴 | Davranış değişmez; mevcut testler aynen geçmeli. `db-safety-reviewer`'dan geçer |
+| Driver soyutlaması, yetenek listesi, bağlantıda `engine` alanı ✅ | 🔴 | ADR-0033. Davranış değişmez; mevcut testler aynen geçmeli. `db-safety-reviewer`'dan geçer |
 | MySQL / MariaDB | 🔴 | Kendi ADR'ı. `START TRANSACTION READ ONLY` + fail-closed sınıflandırıcı; DDL örtük commit ve `TEMPORARY` tablolar test edilmeli |
 | MongoDB | 🔴 | Kendi ADR'ı. JS çalıştırmayan konsol, okuma komutu izin listesi, belge görünümü (önce mockup) |
 | Elasticsearch, Cassandra ve diğerleri | 🔴 | Her biri kendi ADR'ıyla |

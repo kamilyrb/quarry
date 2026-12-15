@@ -19,6 +19,14 @@ impl Environment {
     }
 }
 
+/// The database engine a connection talks to (ADR-0032). Each one has a driver in `driver.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    #[default]
+    Postgres,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
@@ -36,6 +44,9 @@ pub struct Connection {
     pub id: String,
     pub name: String,
     pub group: String,
+    /// Workspace files written before ADR-0032 have no engine: they are PostgreSQL.
+    #[serde(default)]
+    pub engine: Engine,
     pub env: Environment,
     pub host: String,
     pub port: u16,
@@ -60,9 +71,10 @@ impl Connection {
         self.env == Environment::Prod || self.opens_read_only()
     }
 
-    /// Same server, role and database: the stored password belongs to `other` too.
+    /// Same engine, server, role and database: the stored password belongs to `other` too.
     pub fn same_target(&self, other: &Connection) -> bool {
-        self.host == other.host
+        self.engine == other.engine
+            && self.host == other.host
             && self.port == other.port
             && self.user == other.user
             && self.database == other.database
@@ -98,6 +110,7 @@ mod tests {
             id: "c".into(),
             name: "c".into(),
             group: "g".into(),
+            engine: Default::default(),
             env,
             host: "localhost".into(),
             port: 5432,
@@ -148,6 +161,19 @@ mod tests {
         ] {
             assert!(!a.same_target(&moved));
         }
+    }
+
+    #[test]
+    fn a_connection_without_an_engine_is_postgres() {
+        let old = r#"{"id":"c","name":"c","group":"g","env":"prod","host":"h","port":5432,
+            "database":"app","user":"u","readOnly":false}"#;
+        let conn: Connection = serde_json::from_str(old).unwrap();
+        assert_eq!(conn.engine, Engine::Postgres);
+        let json = serde_json::to_value(&conn).unwrap();
+        assert_eq!(json["engine"], "postgres");
+        // An engine this build does not know is refused, not opened as PostgreSQL.
+        let unknown = old.replace(r#""id":"c","#, r#""id":"c","engine":"oracle","#);
+        assert!(serde_json::from_str::<Connection>(&unknown).is_err());
     }
 
     #[test]

@@ -6,6 +6,7 @@ fn conn(env: Environment) -> Connection {
         id: format!("c-{env:?}"),
         name: format!("{env:?}").to_lowercase(),
         group: "g".into(),
+        engine: Default::default(),
         env,
         host: "db.internal".into(),
         port: 5432,

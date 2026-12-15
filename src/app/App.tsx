@@ -38,7 +38,8 @@ export default function App() {
     useApp.getState().showSnack("lock", t("unlock.expired"));
   }, [now, unlocks]);
 
-  useEffect(() => { void load(); }, [load]);
+  // A workspace that cannot be read (corrupt, or an engine this version does not know) must not look empty.
+  useEffect(() => { load().catch((e: { message?: string }) => useApp.getState().showSnack("error", e.message ?? String(e))); }, [load]);
   const paletteOpen = useApp((s) => s.paletteOpen);
   useEffect(() => {
     // Capture phase, so the SQL editor does not see ⌘K first.

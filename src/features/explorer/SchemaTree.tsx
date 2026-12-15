@@ -3,7 +3,7 @@
 import type { ColumnInfo, DbFunction, RelationKind } from "../../api";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
-import { useApp } from "../../state/store";
+import { useApp, useSupports } from "../../state/store";
 import type { Row } from "./rows";
 
 export const pad = (depth: number) => ({ paddingLeft: 8 + depth * 14 });
@@ -45,14 +45,15 @@ export function StatusRow({ row }: { row: Extract<Row, { kind: "status" }> }) {
 
 export function SchemaRow({ row }: { row: Extract<Row, { kind: "schema" }> }) {
   const { toggleExpanded, openDiagram } = useApp();
+  const canDiagram = useSupports(row.connectionId, "diagram");
   return (
     <div className="node" style={pad(row.depth)} onClick={() => toggleExpanded(row.key)} role="treeitem" aria-expanded={row.open}>
       <span className="tw ms">{row.open ? "expand_more" : "chevron_right"}</span>
       <Icon name="schema" small className="gico" /><span className="lbl">{row.name}</span>
       <span className="meta hide-hover">{row.count}</span>
       <span className="acts" onClick={(e) => e.stopPropagation()}>
-        <button className="icon-btn" title={t("diagram.open")} aria-label={t("diagram.open")}
-          onClick={() => openDiagram(row.connectionId, row.name)}><Icon name="account_tree" /></button>
+        {canDiagram && <button className="icon-btn" title={t("diagram.open")} aria-label={t("diagram.open")}
+          onClick={() => openDiagram(row.connectionId, row.name)}><Icon name="account_tree" /></button>}
       </span>
     </div>
   );
@@ -73,12 +74,13 @@ export function RelationRow({ row }: { row: Extract<Row, { kind: "relation" }> }
   const { toggleExpanded, openConsole, openStructure } = useApp();
   const { relation, connectionId } = row;
   const hasColumns = relation.kind !== "sequence";
+  const canStructure = useSupports(connectionId, "structure");
   // A new console with the query typed in; the user still runs it (⌘↵).
   const openSelect = () => openConsole(connectionId, { sql: `SELECT * FROM ${quoteIdent(relation.schema)}.${quoteIdent(relation.name)} LIMIT 100;` });
   const structure = () => openStructure(connectionId, { oid: relation.oid, schema: relation.schema, name: relation.name });
   return (
     <div className="node" style={pad(row.depth)} role="treeitem" aria-expanded={hasColumns ? row.open : undefined}
-      onClick={() => hasColumns && toggleExpanded(row.key)} onDoubleClick={relation.kind === "sequence" ? structure : openSelect}
+      onClick={() => hasColumns && toggleExpanded(row.key)} onDoubleClick={relation.kind !== "sequence" ? openSelect : canStructure ? structure : undefined}
       title={[relation.comment, t("schema.openHint")].filter(Boolean).join("\n")}>
       <span className="tw ms">{hasColumns ? (row.open ? "expand_more" : "chevron_right") : ""}</span>
       <Icon name={ICON_OF[relation.kind]} small className="gico" />
@@ -90,7 +92,7 @@ export function RelationRow({ row }: { row: Extract<Row, { kind: "relation" }> }
         {relation.kind !== "sequence" && (
           <button className="icon-btn" title={t("schema.select")} aria-label={t("schema.select")} onClick={openSelect}><Icon name="table_view" /></button>
         )}
-        <button className="icon-btn" title={t("structure.open")} aria-label={t("structure.open")} onClick={structure}><Icon name="view_column" /></button>
+        {canStructure && <button className="icon-btn" title={t("structure.open")} aria-label={t("structure.open")} onClick={structure}><Icon name="view_column" /></button>}
       </span>
     </div>
   );

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type ApiError, type ColumnInfo, type Health, type SavedQuery, type SavedQueryInput, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
+import { api, type ApiError, type Capability, type Connection, type ColumnInfo, type Health, type SavedQuery, type SavedQueryInput, type RelationDetails, type SchemaGraph, type SessionMode, type Statement, type Environment, type QueryResult, type SchemaTree, type SessionInfo, type Workspace } from "../api";
 import type { Unlocks } from "../safety/environment";
 import type { EditState } from "../features/edit/model";
 
@@ -81,6 +81,8 @@ interface AppState {
   snack: Snack | null;
   tabs: ConsoleTab[];
   activeTabId: string | null;
+  /** Optional features per engine, from the backend (ADR-0032). Empty until loaded: nothing optional shows. */
+  engines: Record<string, Capability[]>;
   /** Open backend sessions, as last reported by the backend. */
   sessions: Record<string, SessionInfo>;
   runs: Record<string, RunState>;
@@ -152,6 +154,13 @@ interface AppState {
   unlock(id: string, minutes: number, reason: string, confirmation: string): Promise<void>;
 }
 
+/** Whether the connection's engine has an optional feature (ADR-0032). Features are hidden by this, never by engine name. */
+export const supports = (engines: AppState["engines"], c: Pick<Connection, "engine"> | undefined, capability: Capability) =>
+  !!c && (engines[c.engine ?? "postgres"] ?? []).includes(capability);
+
+export const useSupports = (connectionId: string, capability: Capability) =>
+  useApp((s) => supports(s.engines, s.workspace.connections.find((c) => c.id === connectionId), capability));
+
 export const useApp = create<AppState>((set, get) => ({
   workspace: { groups: [], connections: [] },
   loaded: false,
@@ -166,6 +175,7 @@ export const useApp = create<AppState>((set, get) => ({
   snack: null,
   tabs: [],
   activeTabId: null,
+  engines: {},
   sessions: {},
   runs: {},
   edits: {},
@@ -178,9 +188,9 @@ export const useApp = create<AppState>((set, get) => ({
   paletteOpen: false,
 
   async load() {
-    const workspace = await api.getWorkspace();
+    const [workspace, engines] = await Promise.all([api.getWorkspace(), api.listEngines()]);
     const expanded = Object.fromEntries(workspace.groups.map((g) => [`g:${g.id}`, true]));
-    set({ workspace, loaded: true, expanded });
+    set({ workspace, loaded: true, expanded, engines: Object.fromEntries(engines.map((e) => [e.engine, e.capabilities])) });
   },
   setWorkspace: (workspace) => set({ workspace }),
   forgetConnection: (connectionId) => {

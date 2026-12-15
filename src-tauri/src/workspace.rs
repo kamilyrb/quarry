@@ -73,6 +73,12 @@ impl WorkspaceStore {
         let mut ws = self.load()?;
         match ws.connections.iter_mut().find(|c| c.id == conn.id) {
             Some(existing) => {
+                // ADR-0032: another engine is another connection.
+                if existing.engine != conn.engine {
+                    return Err(AppError::Invalid(
+                        "the database engine of a connection cannot be changed; create a new connection".into(),
+                    ));
+                }
                 if existing.needs_confirmation_to_change_to(&conn)
                     && confirmation != Some(existing.name.as_str())
                 {
@@ -249,6 +255,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             group: group.into(),
+            engine: Default::default(),
             env: Environment::Dev,
             host: "localhost".into(),
             port: 5432,
@@ -281,6 +288,31 @@ mod tests {
         let ws = store.upsert_connection(conn("prod-eu", "eu")).unwrap();
         assert_eq!(store.load().unwrap(), ws);
         assert_eq!(ws.groups.len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_workspace_file_without_engines_loads_as_postgres() {
+        let (store, dir) = temp_store();
+        fs::create_dir_all(&dir).unwrap();
+        // As written before ADR-0032.
+        fs::write(
+            &store.path,
+            r#"{"groups":[{"id":"g","name":"G","icon":"folder","parent":null,"sshHost":null}],
+                "connections":[{"id":"p","name":"payments","group":"g","env":"prod","host":"db",
+                "port":5432,"database":"app","user":"u","readOnly":false}]}"#,
+        )
+        .unwrap();
+        let conn = store.connection("p").unwrap();
+        assert_eq!(conn.engine, crate::domain::Engine::Postgres);
+        assert!(conn.opens_read_only());
+        // Saved again, the engine is written out.
+        store.upsert_group(group("other", None)).unwrap();
+        assert!(
+            fs::read_to_string(&store.path)
+                .unwrap()
+                .contains(r#""engine": "postgres""#)
+        );
         let _ = fs::remove_dir_all(dir);
     }
 

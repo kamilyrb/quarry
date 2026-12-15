@@ -5,12 +5,12 @@ import { ENVIRONMENTS, type Connection } from "../../api";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { envColor, groupPath } from "../../safety/environment";
-import { useApp } from "../../state/store";
+import { supports, useApp } from "../../state/store";
 
 export function DiagramPanel() {
-  const { workspace, activeConnectionId } = useApp();
+  const { workspace, activeConnectionId, engines } = useApp();
   const [open, setOpen] = useState<Record<string, boolean>>(() => (activeConnectionId ? { [activeConnectionId]: true } : {}));
-  const ordered = ENVIRONMENTS.flatMap((e) => workspace.connections.filter((c) => c.env === e));
+  const ordered = ENVIRONMENTS.flatMap((e) => workspace.connections.filter((c) => c.env === e && supports(engines, c, "diagram")));
   return (
     <aside className="drawer">
       <div className="drawer-head">{t("diagram.title")}</div>

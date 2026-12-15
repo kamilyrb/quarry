@@ -4,7 +4,7 @@ import { inheritedSsh } from "../safety/environment";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
 import type { Api, ApiError, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
-const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ port: 5432, readOnly: false, ...c });
+const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ engine: "postgres", port: 5432, readOnly: false, ...c });
 
 const sample: Workspace = {
   groups: [
@@ -482,6 +482,9 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async classifySql(sql) {
       return mockClassify(sql);
+    },
+    async listEngines() {
+      return [{ engine: "postgres", capabilities: ["read-only-transaction", "estimate", "health", "grid-edit", "diagram", "structure", "paging", "full-export"] }];
     },
     async listSchema(connectionId) {
       if (!sessions.has(connectionId)) fail({ code: "not_connected", message: "not connected" });

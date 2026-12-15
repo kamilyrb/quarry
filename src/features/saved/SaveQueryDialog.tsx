@@ -34,7 +34,8 @@ export function SaveQueryDialog({ sql, connectionId, id, tabId }: Props) {
     setFolder(existing.folder);
     setDescription(existing.description ?? "");
   }, [existing]);
-  useEffect(() => { void kindOf(sql).then(setKind); }, [sql]);
+  const engine = useApp((s) => s.workspace.connections.find((c) => c.id === connectionId)?.engine);
+  useEffect(() => { void kindOf(sql, engine).then(setKind); }, [sql, engine]);
 
   const folders = [...new Set(list.map((q) => q.folder).filter(Boolean))];
   const params = paramNames(sql);

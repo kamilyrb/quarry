@@ -3,6 +3,7 @@ mod classifier;
 mod commands;
 mod db;
 mod domain;
+mod driver;
 mod error;
 mod files;
 mod history;
@@ -21,7 +22,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             app.manage(workspace::WorkspaceStore::new(&dir));
-            app.manage(db::Sessions::default());
+            app.manage(<driver::Sessions>::default());
             let data = app.path().app_data_dir()?;
             app.manage(std::sync::Arc::new(audit::AuditLog::new(&data)));
             app.manage(history::History::new(&data));
@@ -55,6 +56,7 @@ pub fn run() {
             commands::schema_graph,
             commands::database_health,
             commands::classify_sql,
+            commands::list_engines,
             commands::list_history,
             commands::clear_history,
             commands::read_audit_log,

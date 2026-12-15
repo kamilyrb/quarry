@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { envColor, groupPath } from "../../safety/environment";
-import { useApp, type Rail } from "../../state/store";
+import { supports, useApp, type Rail } from "../../state/store";
 import { buildItems, rank, type Item } from "./items";
 
 const RAILS: [Rail, string, MessageKey][] = [
@@ -31,7 +31,8 @@ export function CommandPalette() {
     ];
     return buildItems(
       { connections: s.workspace.connections, groupPath: (g) => groupPath(s.workspace.groups, g), schemas: s.schemas,
-        saved: s.saved?.status === "ready" ? s.saved.data : [], activeConnectionId: active },
+        saved: s.saved?.status === "ready" ? s.saved.data : [], activeConnectionId: active,
+        supports: (c, capability) => supports(s.engines, c, capability) },
       {
         openConsole: (id) => s.selectConnection(id),
         openStructure: (id, r) => s.openStructure(id, { oid: r.oid, schema: r.schema, name: r.name }),

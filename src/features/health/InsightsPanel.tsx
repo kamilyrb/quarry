@@ -3,11 +3,11 @@ import { ENVIRONMENTS } from "../../api";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { envColor, groupPath } from "../../safety/environment";
-import { useApp } from "../../state/store";
+import { supports, useApp } from "../../state/store";
 
 export function InsightsPanel() {
-  const { workspace, openHealth, activeConnectionId } = useApp();
-  const ordered = ENVIRONMENTS.flatMap((e) => workspace.connections.filter((c) => c.env === e));
+  const { workspace, openHealth, activeConnectionId, engines } = useApp();
+  const ordered = ENVIRONMENTS.flatMap((e) => workspace.connections.filter((c) => c.env === e && supports(engines, c, "health")));
   return (
     <aside className="drawer">
       <div className="drawer-head">{t("health.panel.title")}</div>

@@ -6,13 +6,13 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::audit::{AuditEvent, AuditLog};
-use crate::classifier::{self, Statement};
+use crate::classifier::{ClassifyError, Statement};
 use crate::db::{
     ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, ExportFormat,
-    ExportSummary, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree, Session,
-    SessionInfo, Sessions,
+    ExportSummary, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree, SessionInfo,
 };
-use crate::domain::{Connection, Group, Workspace};
+use crate::domain::{Connection, Engine, Group, Workspace};
+use crate::driver::{self, Capability, Driver, EngineInfo, Session, Sessions};
 use crate::error::{AppError, AppResult};
 use crate::history::{History, HistoryEntry, SavedQuery, SavedQueryInput};
 use crate::secrets::SecretStore;
@@ -213,7 +213,7 @@ pub async fn connect(
     let conn = store.connection(&connection_id)?;
     let password = secrets.get(&connection_id)?;
     let ssh = store.inherited_ssh(&conn.group)?;
-    let session = match Session::connect_via(&conn, password.as_deref(), ssh.as_deref()).await {
+    let session = match Session::connect(&conn, password.as_deref(), ssh.as_deref()).await {
         Ok(s) => s,
         Err(e) => {
             // Rejected credentials: the cached copy may be stale (changed in Keychain Access, rotated).
@@ -362,6 +362,7 @@ pub async fn fetch_page(
     sessions
         .get(&connection_id)
         .await?
+        .postgres(Capability::Paging)?
         .fetch_page(&sql, offset, limit as usize)
         .await
 }
@@ -379,6 +380,8 @@ pub async fn export_query(
     file_name: String,
 ) -> AppResult<Option<ExportSummary>> {
     let session = sessions.get(&connection_id).await?;
+    // Refused before the dialog: no file is asked for an export that cannot run.
+    let session = session.postgres(Capability::FullExport)?;
     let Some(path) = ask_save_path(&app, &file_name).await? else {
         return Ok(None);
     };
@@ -462,6 +465,7 @@ pub async fn estimate_rows(
     sessions
         .get(&connection_id)
         .await?
+        .postgres(Capability::Estimate)?
         .estimate_rows(&sql)
         .await
 }
@@ -473,7 +477,12 @@ pub async fn edit_target(
     connection_id: String,
     table: u32,
 ) -> AppResult<EditTarget> {
-    sessions.get(&connection_id).await?.edit_target(table).await
+    sessions
+        .get(&connection_id)
+        .await?
+        .postgres(Capability::GridEdit)?
+        .edit_target(table)
+        .await
 }
 
 /// The statements a grid edit would run, with literals; runs nothing.
@@ -486,6 +495,7 @@ pub async fn preview_edits(
     sessions
         .get(&connection_id)
         .await?
+        .postgres(Capability::GridEdit)?
         .preview_edits(&batch)
         .await
 }
@@ -505,6 +515,7 @@ pub async fn apply_edits(
     let conn = session.connection().clone();
     let record = |event: AuditEvent| audit.record(&conn, event);
     let result = session
+        .postgres(Capability::GridEdit)?
         .apply_edits(&batch, confirmation.as_deref(), &record)
         .await;
     if let Ok(r) = &result {
@@ -606,6 +617,7 @@ pub async fn describe_relation(
     sessions
         .get(&connection_id)
         .await?
+        .postgres(Capability::Structure)?
         .relation_details(relation)
         .await
 }
@@ -620,6 +632,7 @@ pub async fn schema_graph(
     sessions
         .get(&connection_id)
         .await?
+        .postgres(Capability::Diagram)?
         .schema_graph(&schema)
         .await
 }
@@ -630,7 +643,12 @@ pub async fn database_health(
     sessions: State<'_, Sessions>,
     connection_id: String,
 ) -> AppResult<Health> {
-    sessions.get(&connection_id).await?.health().await
+    sessions
+        .get(&connection_id)
+        .await?
+        .postgres(Capability::Health)?
+        .health()
+        .await
 }
 
 #[tauri::command]
@@ -640,8 +658,15 @@ pub async fn cancel_query(sessions: State<'_, Sessions>, connection_id: String) 
 
 /// For editor warnings (risk flags, statement kinds). Enforcement happens again in `execute_query`.
 #[tauri::command]
-pub fn classify_sql(sql: String) -> AppResult<Vec<Statement>> {
-    classifier::classify(&sql).map_err(|classifier::ClassifyError::Parse(m)| AppError::Parse(m))
+pub fn classify_sql(sql: String, engine: Option<Engine>) -> AppResult<Vec<Statement>> {
+    driver::classify(engine.unwrap_or_default(), &sql)
+        .map_err(|ClassifyError::Parse(m)| AppError::Parse(m))
+}
+
+/// The supported engines and what each can do (ADR-0032); the frontend hides the rest.
+#[tauri::command]
+pub fn list_engines() -> Vec<EngineInfo> {
+    driver::engines()
 }
 
 /// Connects with unsaved settings and closes again. `password: None` reuses the stored password, but
@@ -666,7 +691,7 @@ pub async fn test_connection(
         },
     };
     let ssh = store.inherited_ssh(&connection.group)?;
-    let session = Session::connect_via(&connection, password.as_deref(), ssh.as_deref()).await?;
+    let session = Session::connect(&connection, password.as_deref(), ssh.as_deref()).await?;
     Ok(session.info(&connection.id))
 }
 
@@ -726,6 +751,7 @@ mod tests {
             id: "p".into(),
             name: "payments".into(),
             group: "g".into(),
+            engine: Default::default(),
             env: Environment::Prod,
             host: "a.example".into(),
             port: 5432,

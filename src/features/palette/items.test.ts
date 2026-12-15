@@ -41,4 +41,13 @@ describe("palette entries", () => {
     expect(items.some((i) => i.label === "ER diagram: public")).toBe(true);
     expect(items.filter((i) => i.kind === "table")).toHaveLength(1);
   });
+
+  it("leaves out what the connection's engine cannot do", () => {
+    const items = buildItems(
+      { connections: [conn("prod", "prod")], groupPath: () => "Platform", schemas: { prod: { status: "ready", data: tree } }, saved: [], activeConnectionId: null,
+        supports: (_c, capability) => capability === "diagram" },
+      { openConsole: noop, openStructure: noop, openDiagram: noop, openHealth: noop, openSaved: noop, general: [] },
+    );
+    expect(items.map((i) => i.kind)).toEqual(["connection", "schema"]);
+  });
 });

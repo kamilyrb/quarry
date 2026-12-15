@@ -36,3 +36,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0030 | [XLSX export](0030-xlsx-export.md)                                                         | Kabul edildi  | 2026-10-30 |
 | 0031 | [Proje adı Quarry](0031-proje-adi-quarry.md)                                             | Kabul edildi  | 2026-12-15 |
 | 0032 | [Çoklu veritabanı desteği ve driver soyutlaması](0032-coklu-veritabani.md)                 | Kabul edildi  | 2026-12-15 |
+| 0033 | [Driver soyutlamasının şekli](0033-driver-soyutlamasinin-sekli.md)                         | Önerildi      | 2026-12-15 |

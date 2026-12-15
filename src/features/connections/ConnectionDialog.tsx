@@ -88,6 +88,8 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     id: connectionId,
     name: draft.name.trim(),
     group: draft.group,
+    // Fixed once created (ADR-0032); new connections are PostgreSQL until another engine exists.
+    engine: existing?.engine ?? "postgres",
     env: draft.env!,
     host: draft.host.trim(),
     port,

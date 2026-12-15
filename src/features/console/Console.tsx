@@ -10,7 +10,7 @@ import { t, type MessageKey } from "../../i18n";
 import { opensReadOnly } from "../../safety/connection";
 import { envColor, isUnlocked } from "../../safety/environment";
 import { formatRemaining } from "../../components/useNow";
-import { emptyRun, useApp, type ConsoleTab } from "../../state/store";
+import { emptyRun, supports, useApp, useSupports, type ConsoleTab } from "../../state/store";
 import { ResultGrid } from "./ResultGrid";
 import { ExportDialog } from "../export/ExportDialog";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
@@ -42,16 +42,18 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   const edits = useApp((s) => s.edits[tab.id]) ?? emptyEdits;
   const setEdits = useApp((s) => s.setEdits);
   // Grid editing (ADR-0026): only reads of one table with its primary key, on a writable session.
+  const engines = useApp((s) => s.engines);
+  const canEdit = supports(engines, connection, "grid-edit");
   const src = useMemo(() => (run.result && run.last?.statement.kind === "read" ? sourceTable(run.result.columns) : null), [run.result, run.last]);
   const [target, setTarget] = useState<EditTarget | null>(null);
   useEffect(() => {
     setTarget(null);
-    if (!src?.table) return;
+    if (!src?.table || !canEdit) return;
     let live = true;
     useApp.getState().withSession(connection.id, () => api.editTarget(connection.id, src.table!))
       .then((x) => live && setTarget(x), () => {});
     return () => { live = false; };
-  }, [src, connection.id]);
+  }, [src, connection.id, canEdit]);
   /** Guards against a second ⌘↵ while the first is still being classified. */
   const preparing = useRef(false);
   const mode = session?.mode ?? (opensReadOnly(connection) ? "read-only" : "read-write");
@@ -84,7 +86,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     const [text, offset] = sel.empty ? [doc, 0] : [doc.slice(sel.from, sel.to), sel.from];
     let stmts: EditorStatement[];
     try {
-      stmts = toEditor(text, await api.classifySql(text));
+      stmts = toEditor(text, await api.classifySql(text, connection.engine));
     } catch (e) {
       fail(e as ApiError, null, "");
       return;
@@ -181,7 +183,8 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
    * Another page of the last SELECT (ADR-0027): the backend runs it again as a subquery with
    * OFFSET / LIMIT in a read-only transaction, so a hidden side effect fails instead of repeating.
    */
-  const pageable = !!run.last && run.last.statement.kind === "read" && isSelect(run.last.text);
+  const rerunnable = !!run.last && run.last.statement.kind === "read" && isSelect(run.last.text);
+  const pageable = rerunnable && supports(engines, connection, "paging");
   const goToPage = async (offset: number) => {
     const last = run.last;
     if (!last || run.running) return;
@@ -301,7 +304,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       )}
       {exporting && run.result && (
         <ExportDialog connection={connection} columns={run.result.columns} rows={run.result.rows} truncated={run.result.truncated}
-          sql={run.last?.text ?? ""} pageable={pageable} offset={run.offset ?? 0} onClose={() => setExporting(false)} />
+          sql={run.last?.text ?? ""} pageable={rerunnable && supports(engines, connection, "full-export")} offset={run.offset ?? 0} onClose={() => setExporting(false)} />
       )}
       {pending && (
         <RiskConfirm connection={connection} statement={pending.statement} text={pending.text} reasons={pending.reasons}
@@ -441,14 +444,16 @@ const MANY_ROWS = 1000;
  * read-only transaction, never executed; shown as an estimate, never as a count.
  */
 function RowEstimate({ connection, text }: { connection: Connection; text: string }) {
+  const can = useSupports(connection.id, "estimate");
   const [estimate, setEstimate] = useState<Estimate | "loading" | null>("loading");
   useEffect(() => {
+    if (!can) return setEstimate(null);
     let live = true;
     // The first statement of a console may come before the session exists; running it would connect too.
     useApp.getState().withSession(connection.id, () => api.estimateRows(connection.id, text))
       .then((e) => live && setEstimate(e), () => live && setEstimate(null));
     return () => { live = false; };
-  }, [connection.id, text]);
+  }, [connection.id, text, can]);
   if (estimate === null || (estimate !== "loading" && estimate.reason === "not-a-dml")) return null;
   if (estimate === "loading") return <div className="note-box"><Icon name="progress_activity" /><div>{t("estimate.loading")}</div></div>;
   if (estimate.rows === null) {

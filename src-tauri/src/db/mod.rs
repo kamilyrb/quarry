@@ -1,4 +1,5 @@
-//! PostgreSQL sessions and query execution (ADR-0004, ADR-0010, ADR-0011).
+//! PostgreSQL sessions and query execution (ADR-0004, ADR-0010, ADR-0011): the PostgreSQL driver
+//! behind `crate::driver` (ADR-0032).
 //!
 //! Read-only sessions are protected by independent layers, all applied here:
 //! 1. the mode comes from the stored connection (`Connection::opens_read_only`), never from the call,
@@ -22,9 +23,7 @@ pub mod reread;
 pub mod structure;
 mod value;
 
-use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -43,6 +42,7 @@ use tokio_postgres::{
 use crate::audit::{AuditEvent, WriteOutcome};
 use crate::classifier::{self, ReadOnlyViolation, Statement, StatementKind};
 use crate::domain::Connection;
+use crate::driver::Capability;
 use crate::error::{AppError, AppResult};
 pub use edit::{ApplyResult, EditBatch, EditTarget};
 pub use estimate::Estimate;
@@ -52,6 +52,18 @@ pub use metadata::{ColumnInfo, SchemaTree};
 pub use reread::{ExportFormat, ExportSummary};
 pub use structure::RelationDetails;
 use value::Cell;
+
+/// Everything optional is implemented for PostgreSQL (ADR-0032).
+pub const CAPABILITIES: &[Capability] = &[
+    Capability::ReadOnlyTransaction,
+    Capability::Estimate,
+    Capability::Health,
+    Capability::GridEdit,
+    Capability::Diagram,
+    Capability::Structure,
+    Capability::Paging,
+    Capability::FullExport,
+];
 
 /// Rows returned to the UI per query until paging lands with the result grid.
 pub const ROW_LIMIT: usize = 1000;
@@ -1200,77 +1212,71 @@ async fn fetch_all(
     })
 }
 
-#[derive(Default)]
-struct SessionsInner {
-    open: HashMap<String, Arc<Session>>,
-    /// Bumped on every close; a connect that started before a close must not install its session.
-    generation: HashMap<String, u64>,
-}
-
-/// Open sessions keyed by connection id.
-#[derive(Default)]
-pub struct Sessions(Mutex<SessionsInner>);
-
-impl Sessions {
-    /// Read before loading the connection, pass to [`Self::insert`].
-    pub async fn generation(&self, id: &str) -> u64 {
-        self.0.lock().await.generation.get(id).copied().unwrap_or(0)
-    }
-
-    /// Installs `session` unless the connection was saved or closed since `generation` was read.
-    pub async fn insert(
-        &self,
-        id: String,
-        generation: u64,
-        session: Session,
-    ) -> AppResult<(Arc<Session>, Option<Arc<Session>>)> {
-        let session = Arc::new(session);
-        let old = {
-            let mut inner = self.0.lock().await;
-            if inner.generation.get(&id).copied().unwrap_or(0) != generation {
-                return Err(AppError::UnsafeSession(
-                    "the connection changed while connecting; connect again".into(),
-                ));
-            }
-            inner.open.insert(id, session.clone())
-        };
-        if let Some(old) = &old {
-            old.close().await;
-        }
-        Ok((session, old))
-    }
-
-    pub async fn get(&self, id: &str) -> AppResult<Arc<Session>> {
-        self.0
-            .lock()
-            .await
-            .open
-            .get(id)
-            .cloned()
-            .ok_or(AppError::NotConnected)
-    }
-
-    /// Stops the session: nothing queued on it runs, and the running statement is cancelled.
-    /// Returns it, so the caller can record an unlock that ended with it.
-    pub async fn close(&self, id: &str) -> Option<Arc<Session>> {
-        let session = {
-            let mut inner = self.0.lock().await;
-            *inner.generation.entry(id.to_string()).or_default() += 1;
-            inner.open.remove(id)
-        };
-        if let Some(s) = &session {
-            s.close().await;
-        }
-        session
-    }
-}
-
 impl Session {
-    async fn close(&self) {
+    pub(crate) async fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let _ = self.cancel().await;
     }
 }
+
+/// PostgreSQL behind the driver abstraction (ADR-0032). Only forwards: the behaviour lives in the
+/// inherent methods above, which the PostgreSQL-only features also use.
+impl crate::driver::Driver for Session {
+    async fn connect(
+        conn: &Connection,
+        password: Option<&str>,
+        ssh: Option<&str>,
+    ) -> AppResult<Self> {
+        Session::connect_via(conn, password, ssh).await
+    }
+    fn capabilities(&self) -> &'static [Capability] {
+        CAPABILITIES
+    }
+    fn info(&self, connection_id: &str) -> SessionInfo {
+        Session::info(self, connection_id)
+    }
+    fn connection(&self) -> &Connection {
+        Session::connection(self)
+    }
+    async fn execute_with(&self, sql: &str, opts: ExecOptions<'_>) -> AppResult<QueryResult> {
+        Session::execute_with(self, sql, opts).await
+    }
+    async fn cancel(&self) -> AppResult<()> {
+        Session::cancel(self).await
+    }
+    async fn close(&self) {
+        Session::close(self).await
+    }
+    async fn schema_tree(&self) -> AppResult<SchemaTree> {
+        Session::schema_tree(self).await
+    }
+    async fn columns(&self, relation: u32) -> AppResult<Vec<ColumnInfo>> {
+        Session::columns(self, relation).await
+    }
+    fn check_unlock(&self, minutes: u32, confirmation: &str) -> AppResult<()> {
+        Session::check_unlock(self, minutes, confirmation)
+    }
+    fn start_unlock(&self, duration: Duration) -> u64 {
+        Session::start_unlock(self, duration)
+    }
+    fn lock_writes(&self) -> bool {
+        Session::lock_writes(self)
+    }
+    fn is_current_unlock(&self, id: u64) -> bool {
+        Session::is_current_unlock(self, id)
+    }
+    fn unlocked_until(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        Session::unlocked_until(self)
+    }
+    fn expire(&self, id: u64) -> bool {
+        Session::expire(self, id)
+    }
+}
+
+#[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
+type Sessions = crate::driver::Sessions<Session>;
 
 #[cfg(test)]
 mod tests;

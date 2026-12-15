@@ -11,11 +11,11 @@ use std::sync::Mutex;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use crate::classifier::{self, StatementKind};
+use crate::classifier::StatementKind;
 use crate::db::QueryResult;
-use crate::domain::{Connection, Environment};
+use crate::domain::{Connection, Engine, Environment};
+use crate::driver;
 use crate::error::{AppError, AppResult};
-use crate::redact::mask;
 
 const FILE_NAME: &str = "history.db";
 /// Oldest entries beyond this are deleted.
@@ -113,11 +113,16 @@ CREATE TABLE IF NOT EXISTS saved_queries (
 PRAGMA user_version = 2;
 ";
 
+/// The engine's own masking: a statement is only masked by the parser that would run it.
+fn mask(engine: Engine, sql: &str) -> Option<String> {
+    driver::mask(engine, sql)
+}
+
 /// Whether statements on this connection are stored masked.
-fn masks(env: Environment, sql: &str) -> bool {
-    matches!(env, Environment::Staging | Environment::Prod)
+fn masks(conn: &Connection, sql: &str) -> bool {
+    matches!(conn.env, Environment::Staging | Environment::Prod)
         // Unparseable SQL counts as sensitive: it cannot be checked.
-        || classifier::classify(sql).map_or(true, |s| s.iter().any(|s| s.sensitive))
+        || driver::classify(conn.engine, sql).map_or(true, |s| s.iter().any(|s| s.sensitive))
 }
 
 fn kind_name(kind: StatementKind) -> Option<String> {
@@ -205,7 +210,7 @@ impl History {
 
     /// A statement that ran successfully outside `execute_query` (grid edits), with one row changed.
     pub fn record_applied(&self, conn: &Connection, sql: &str) {
-        let statement = match classifier::classify(sql) {
+        let statement = match driver::classify(conn.engine, sql) {
             Ok(s) if s.len() == 1 => s.into_iter().next().unwrap(),
             _ => return,
         };
@@ -237,9 +242,9 @@ impl History {
                 None => return Ok(()),
             },
         };
-        let masked = masks(conn.env, sql);
+        let masked = masks(conn, sql);
         let stored = if masked {
-            mask(sql)
+            mask(conn.engine, sql)
         } else {
             Some(sql.to_string())
         };
@@ -252,7 +257,7 @@ impl History {
         };
         let kind = match result {
             Ok(r) => kind_name(r.statement.kind),
-            Err(_) => classifier::classify(sql)
+            Err(_) => driver::classify(conn.engine, sql)
                 .ok()
                 .and_then(|s| s.first().and_then(|s| kind_name(s.kind))),
         };
@@ -363,7 +368,7 @@ impl History {
             for (id, sql) in plain {
                 let masked = sql
                     .as_deref()
-                    .and_then(mask)
+                    .and_then(|s| mask(conn.engine, s))
                     .map(|s| cut(&s, MAX_SQL_CHARS).0);
                 tx.execute(
                     "UPDATE query_history SET sql = ?1, masked = 1, error = NULL WHERE id = ?2",

@@ -12,10 +12,31 @@ export interface Group {
   sshHost: string | null;
 }
 
+/** Mirrors `Engine` in src-tauri/src/domain.rs (ADR-0032). */
+export type Engine = "postgres";
+
+/** Mirrors `Capability` in src-tauri/src/driver.rs: optional features an engine may not have. */
+export type Capability =
+  | "read-only-transaction"
+  | "estimate"
+  | "health"
+  | "grid-edit"
+  | "diagram"
+  | "structure"
+  | "paging"
+  | "full-export";
+
+export interface EngineInfo {
+  engine: Engine;
+  capabilities: Capability[];
+}
+
 export interface Connection {
   id: string;
   name: string;
   group: string;
+  /** Absent in workspaces saved before ADR-0032: PostgreSQL. */
+  engine?: Engine;
   env: Environment;
   host: string;
   port: number;
@@ -471,7 +492,10 @@ export interface Api {
   applyEdits(connectionId: string, batch: EditBatch, confirmation?: string): Promise<ApplyResult>;
   /** Plans (never runs) one INSERT / UPDATE / DELETE / MERGE and returns the planner's row estimate. */
   estimateRows(connectionId: string, sql: string): Promise<Estimate>;
-  classifySql(sql: string): Promise<Statement[]>;
+  /** Classified by the engine's own parser. Pass the connection's `engine` (undefined only for a connection saved before ADR-0032: PostgreSQL). */
+  classifySql(sql: string, engine: Engine | undefined): Promise<Statement[]>;
+  /** The supported engines and their optional features (ADR-0032). */
+  listEngines(): Promise<EngineInfo[]>;
   /** Needs an open session (`connect`). */
   listSchema(connectionId: string): Promise<SchemaTree>;
   listColumns(connectionId: string, relation: number): Promise<ColumnInfo[]>;

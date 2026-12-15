@@ -176,6 +176,7 @@ mod tests {
             id: "c1".into(),
             name: "payments".into(),
             group: "g".into(),
+            engine: Default::default(),
             env: Environment::Prod,
             host: "db.internal".into(),
             port: 5432,

@@ -1,6 +1,6 @@
 // Command palette entries and ranking (ADR-0023). Pure: the palette builds the entries from the store
 // and ranks them here. No entry runs SQL; the closest one types it into a console.
-import type { Connection, Environment, Relation, SavedQuery, SchemaTree } from "../../api";
+import type { Capability, Connection, Environment, Relation, SavedQuery, SchemaTree } from "../../api";
 import type { Loadable } from "../../state/store";
 
 export type ItemKind = "action" | "connection" | "table" | "schema" | "saved" | "health";
@@ -62,6 +62,8 @@ export interface Sources {
   schemas: Record<string, Loadable<SchemaTree>>;
   saved: SavedQuery[];
   activeConnectionId: string | null;
+  /** Whether the connection's engine has an optional feature (ADR-0032); absent: all of them. */
+  supports?(c: Connection, capability: Capability): boolean;
 }
 
 export interface Actions {
@@ -78,15 +80,16 @@ export function buildItems(src: Sources, act: Actions): Item[] {
   for (const c of src.connections) {
     items.push({ id: `c:${c.id}`, kind: "connection", label: c.name, detail: `${src.groupPath(c.group)} ${c.host} ${c.database}`,
       icon: "terminal", env: c.env, run: () => act.openConsole(c.id) });
-    items.push({ id: `h:${c.id}`, kind: "health", label: `Health: ${c.name}`, detail: c.database, icon: "monitor_heart", env: c.env,
+    const can = (capability: Capability) => src.supports?.(c, capability) ?? true;
+    if (can("health")) items.push({ id: `h:${c.id}`, kind: "health", label: `Health: ${c.name}`, detail: c.database, icon: "monitor_heart", env: c.env,
       run: () => act.openHealth(c.id) });
     const tree = src.schemas[c.id];
     if (tree?.status !== "ready") continue;
-    for (const s of tree.data.schemas) {
+    for (const s of can("diagram") ? tree.data.schemas : []) {
       items.push({ id: `s:${c.id}:${s}`, kind: "schema", label: `ER diagram: ${s}`, detail: c.name, icon: "account_tree", env: c.env,
         run: () => act.openDiagram(c.id, s) });
     }
-    for (const r of tree.data.relations) {
+    for (const r of can("structure") ? tree.data.relations : []) {
       items.push({ id: `t:${c.id}:${r.oid}`, kind: "table", label: `${r.schema}.${r.name}`, detail: c.name,
         icon: r.kind === "view" || r.kind === "materialized-view" ? "visibility" : r.kind === "sequence" ? "format_list_numbered" : "table",
         env: c.env, run: () => act.openStructure(c.id, r) });

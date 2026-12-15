@@ -19,6 +19,7 @@ fn target() -> Option<(Connection, String)> {
         id: "test".into(),
         name: "test".into(),
         group: "g".into(),
+        engine: Default::default(),
         env: Environment::Dev,
         host: host.into(),
         port: port.parse().unwrap(),
