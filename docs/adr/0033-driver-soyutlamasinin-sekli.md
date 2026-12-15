@@ -1,8 +1,8 @@
 # ADR-0033: Driver soyutlamasının şekli
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-15
-- **Karar verenler:** Kamil (öneri: Faz M adım 1 oturumu)
+- **Karar verenler:** Kamil
 
 ## Bağlam
 

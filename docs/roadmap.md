@@ -6,7 +6,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
 **Son değişiklik:** proje adı SocViewer → **Quarry** (ADR-0031), private GitHub reposu `kamilyrb/quarry`.
 **Yeni yön (ADR-0032):** Quarry çoklu veritabanı aracı olacak. **Faz M adım 1 bitti** (driver soyutlaması,
-ADR-0033, `claude/driver-abstraction-574014` dalında, Kamil'in incelemesini bekliyor); sıradaki **MySQL / MariaDB**,
+ADR-0033 kabul edildi; `claude/driver-abstraction-574014` dalında, merge bekliyor); sıradaki **MySQL / MariaDB**,
 sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
