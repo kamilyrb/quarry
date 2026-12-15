@@ -7,6 +7,7 @@
 //! provider or endpoint, and a protected connection needs its name typed before a provider sees it.
 
 mod anthropic;
+mod claude_code;
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +38,7 @@ pub fn confirmed_account(connection_id: &str) -> String {
     format!("ask-provider-ok:{connection_id}")
 }
 
+#[cfg(test)]
 const DEFAULT_MODEL: &str = "claude-opus-5-5";
 /// Model turns in one answer; a model that still calls tools after this many is stopped.
 const MAX_TURNS: usize = 12;
@@ -46,8 +48,11 @@ const MAX_CALLS: usize = 30;
 const MAX_ROWS: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ProviderKind {
+    /// The Claude Code installed on this machine, with the sign-in it already has (ADR-0036).
+    ClaudeCode,
+    /// The Claude API, with an API key.
     Anthropic,
 }
 
@@ -65,8 +70,8 @@ pub struct ProviderSettings {
 impl Default for ProviderSettings {
     fn default() -> Self {
         Self {
-            provider: ProviderKind::Anthropic,
-            model: DEFAULT_MODEL.into(),
+            provider: ProviderKind::ClaudeCode,
+            model: String::new(),
             endpoint: None,
         }
     }
@@ -74,21 +79,33 @@ impl Default for ProviderSettings {
 
 impl ProviderSettings {
     pub fn base_url(&self) -> &str {
-        match (&self.endpoint, self.provider) {
-            (Some(e), _) => e,
-            (None, ProviderKind::Anthropic) => "https://api.anthropic.com",
+        match (self.provider, &self.endpoint) {
+            // Claude Code decides where it sends; Quarry only starts it.
+            (ProviderKind::ClaudeCode, _) => "",
+            (ProviderKind::Anthropic, Some(e)) => e,
+            (ProviderKind::Anthropic, None) => "https://api.anthropic.com",
         }
     }
 
     /// Who receives the data: what is audited, sealed and confirmed. The model is not part of it.
     pub fn destination(&self) -> String {
-        let ProviderKind::Anthropic = self.provider;
-        format!("anthropic {}", self.base_url())
+        match self.provider {
+            ProviderKind::ClaudeCode => "claude-code".into(),
+            ProviderKind::Anthropic => format!("anthropic {}", self.base_url()),
+        }
     }
 
     /// Trimmed, with an endpoint the key may be sent to: HTTPS, or plain HTTP to this machine.
     fn validated(mut self) -> AppResult<Self> {
         self.model = self.model.trim().to_string();
+        if self.provider == ProviderKind::ClaudeCode {
+            // An empty model is Claude Code's own default; a flag-like one would be an option.
+            if self.model.starts_with('-') {
+                return Err(AppError::Invalid("that is not a model name".into()));
+            }
+            self.endpoint = None;
+            return Ok(self);
+        }
         if self.model.is_empty() {
             return Err(AppError::Invalid("choose a model".into()));
         }
@@ -127,7 +144,8 @@ pub struct AskSettings {
     pub settings: ProviderSettings,
     /// The address requests go to, for display.
     pub base_url: String,
-    /// A key is stored for exactly this provider and endpoint.
+    /// A key is stored for exactly this provider and endpoint; always true for Claude Code,
+    /// which needs none.
     pub has_key: bool,
 }
 
@@ -230,6 +248,8 @@ pub struct Ask {
     audit: Arc<AuditLog>,
     /// Answers in progress, by request id.
     running: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Where `claude` and `quarry-mcp` are; found on this machine unless a test names them.
+    cli: claude_code::Cli,
 }
 
 impl Ask {
@@ -251,6 +271,7 @@ impl Ask {
             secrets,
             audit,
             running: Mutex::default(),
+            cli: claude_code::Cli::default(),
         }
     }
 
@@ -286,7 +307,8 @@ impl Ask {
         let settings = self.load()?;
         Ok(AskSettings {
             base_url: settings.base_url().to_string(),
-            has_key: self.sealed_key(&settings)?.is_some(),
+            has_key: settings.provider == ProviderKind::ClaudeCode
+                || self.sealed_key(&settings)?.is_some(),
             settings,
         })
     }
@@ -304,10 +326,16 @@ impl Ask {
         if api_key.as_deref() == Some("") {
             return Err(AppError::Invalid("the API key is empty".into()));
         }
+        if next.provider == ProviderKind::ClaudeCode && api_key.is_some() {
+            return Err(AppError::Invalid(
+                "Claude Code uses its own sign-in and takes no API key".into(),
+            ));
+        }
         let current = self.load().unwrap_or_default();
         let kept = self.sealed_key(&current)?;
-        // What the app last sealed; a destination only the file claims counts as none.
-        let from = kept.is_some().then(|| current.destination());
+        // What the app last sealed; a keyed destination only the file claims counts as none.
+        let from = (kept.is_some() || current.provider == ProviderKind::ClaudeCode)
+            .then(|| current.destination());
         let moved = from.as_deref() != Some(next.destination().as_str());
         if moved {
             for conn in self.store.load()?.connections {
@@ -400,6 +428,17 @@ impl Ask {
         let granted = self.tools.granted(&req.connection_id, AiAccess::Schema)?;
         let (conn, grant) = (&granted.conn, &granted.grant);
         let settings = self.load()?;
+        if settings.provider == ProviderKind::ClaudeCode {
+            self.confirm_provider(conn, grant, &settings, req.confirmation.as_deref())?;
+            let question = question(req);
+            let run = self.cli.run(conn, &settings.model, &question, emit);
+            tokio::pin!(run);
+            // Dropping the run kills Claude Code, and with it the MCP server and its session.
+            return tokio::select! {
+                done = &mut run => done,
+                () = stop.notified() => Err(AppError::Cancelled),
+            };
+        }
         let key = self.sealed_key(&settings)?.ok_or_else(|| {
             AppError::Invalid(
                 "no API key is stored for the model provider as it is set now; open the Ask settings and save them with the key".into(),

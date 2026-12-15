@@ -141,8 +141,8 @@ export function createMockApi(initial: Workspace = sample): Api {
   ];
   const audit: AuditRecord[] = [];
   // The Ask panel (ADR-0035). The mock starts with a key so the panel can be tried at once.
-  let askSettings: AskSettings = { provider: "anthropic", model: "claude-opus-5-5", endpoint: null, baseUrl: "https://api.anthropic.com", hasKey: true };
-  const destination = () => `${askSettings.provider} ${askSettings.baseUrl}`;
+  let askSettings: AskSettings = { provider: "claude-code", model: "", endpoint: null, baseUrl: "", hasKey: true };
+  const destination = () => askSettings.provider === "claude-code" ? "claude-code" : `anthropic ${askSettings.baseUrl}`;
   /** Protected connection id -> the destination its name was typed for. */
   const askConfirmed = new Map<string, string>();
   const askCancelled = new Set<string>();
@@ -387,15 +387,17 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async setAskSettings(settings, apiKey) {
       const model = settings.model.trim();
-      const endpoint = settings.endpoint?.trim().replace(/\/+$/, "") || null;
-      if (!model) fail({ code: "invalid", message: "choose a model" });
+      const cli = settings.provider === "claude-code";
+      const endpoint = cli ? null : settings.endpoint?.trim().replace(/\/+$/, "") || null;
+      if (cli && apiKey) fail({ code: "invalid", message: "Claude Code uses its own sign-in and takes no API key" });
+      if (!cli && !model) fail({ code: "invalid", message: "choose a model" });
       if (endpoint && !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)([:/]|$))/.test(endpoint)) {
         fail({ code: "invalid", message: "the endpoint must use https (http is allowed for localhost only): the API key is sent to it" });
       }
       const from = askSettings.hasKey ? destination() : null;
-      const baseUrl = endpoint ?? "https://api.anthropic.com";
-      const moved = from !== `${settings.provider} ${baseUrl}`;
-      askSettings = { provider: settings.provider, model, endpoint, baseUrl, hasKey: apiKey ? true : moved ? false : askSettings.hasKey };
+      const baseUrl = cli ? "" : endpoint ?? "https://api.anthropic.com";
+      const moved = from !== (cli ? "claude-code" : `anthropic ${baseUrl}`);
+      askSettings = { provider: settings.provider, model, endpoint, baseUrl, hasKey: cli || apiKey ? true : moved ? false : askSettings.hasKey };
       if (moved) {
         for (const c of ws.connections) {
           if ((c.aiAccess ?? "off") !== "off") audit.unshift({ ...auditLine(c.id), event: "ai-provider", from, to: destination() });

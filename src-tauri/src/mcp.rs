@@ -49,6 +49,8 @@ pub(crate) struct Tools {
     store: WorkspaceStore,
     history: History,
     secrets: Arc<dyn SecretStore>,
+    /// The one connection the tools may use; `None` is every connection with AI access.
+    only: Option<String>,
     /// Open sessions with the connection they were opened for; a changed connection reconnects.
     sessions: Mutex<HashMap<String, OpenSession>>,
 }
@@ -88,9 +90,14 @@ pub struct QueryArgs {
 
 #[tool_router(router = tool_router)]
 impl QuarryMcp {
+    #[cfg(test)]
     fn new(store: WorkspaceStore, history: History, secrets: Arc<dyn SecretStore>) -> Self {
+        Self::of(Tools::new(store, history, secrets))
+    }
+
+    fn of(tools: Tools) -> Self {
         Self {
-            tools: Arc::new(Tools::new(store, history, secrets)),
+            tools: Arc::new(tools),
             tool_router: Self::tool_router(),
         }
     }
@@ -149,8 +156,16 @@ impl Tools {
             store,
             history,
             secrets,
+            only: None,
             sessions: Mutex::default(),
         }
+    }
+
+    /// Limits the tools to one connection: the Ask panel's Claude Code answers about the tab's
+    /// connection, not about every connection with AI access (ADR-0036).
+    pub(crate) fn only(mut self, connection: Option<String>) -> Self {
+        self.only = connection;
+        self
     }
 
     pub(crate) fn list_connections(&self) -> AppResult<String> {
@@ -159,6 +174,7 @@ impl Tools {
             .connections
             .iter()
             .filter(|c| c.ai_access != AiAccess::Off)
+            .filter(|c| self.only.as_ref().is_none_or(|only| *only == c.id))
             .map(|c| {
                 json!({
                     "id": c.id,
@@ -233,6 +249,11 @@ impl Tools {
     /// The stored connection, if its access level allows `needed` and the keychain confirms the
     /// app granted it as it is now. Connects to nothing.
     pub(crate) fn granted(&self, id: &str, needed: AiAccess) -> AppResult<Granted> {
+        if self.only.as_deref().is_some_and(|only| only != id) {
+            return Err(AppError::Invalid(
+                "this session answers about one connection only; use the id list_connections returns".into(),
+            ));
+        }
         // Read again on every call: a level lowered in the app applies at once.
         let conn = self.store.connection(id)?;
         if conn.ai_access < needed {
@@ -423,13 +444,22 @@ fn app_dirs() -> AppResult<(PathBuf, PathBuf)> {
     ))
 }
 
+/// The one connection this server may use, when the Ask panel started it.
+pub const CONNECTION_ENV: &str = "QUARRY_MCP_CONNECTION";
+
 /// Serves MCP on stdin / stdout until the client closes it.
 pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let (config, data) = app_dirs()?;
-    let server = QuarryMcp::new(
-        WorkspaceStore::new(&config),
-        History::for_mcp(&data),
-        Arc::new(Keychain),
+    // Set by the Ask panel when it starts Claude Code for one tab (ADR-0036).
+    let only = std::env::var(CONNECTION_ENV)
+        .ok()
+        .filter(|id| !id.is_empty());
+    let history = match only {
+        Some(_) => History::for_ask(&data),
+        None => History::for_mcp(&data),
+    };
+    let server = QuarryMcp::of(
+        Tools::new(WorkspaceStore::new(&config), history, Arc::new(Keychain)).only(only),
     )
     .serve(rmcp::transport::stdio())
     .await?;
@@ -542,6 +572,22 @@ mod tests {
             ["prod", "dev", "schema", "ungranted"],
             "off is not listed"
         );
+
+        // Started by the Ask panel for one tab: the other connections are not there.
+        let bound = QuarryMcp::of(
+            Tools::new(
+                WorkspaceStore::new(&dir),
+                History::for_mcp(&dir),
+                secrets.clone(),
+            )
+            .only(Some("dev".into())),
+        );
+        let listed: Vec<Value> =
+            serde_json::from_str(&bound.list_connections().await.unwrap()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], "dev");
+        assert!(bound.run_query(query("prod", "SELECT 1")).await.is_err());
+        assert!(bound.run_query(query("dev", "SELECT 1")).await.is_ok());
 
         let found: Value = serde_json::from_str(
             &mcp.search_schema(Parameters(SearchArgs {

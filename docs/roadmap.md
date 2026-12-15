@@ -100,8 +100,13 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   (yazılamazsa kaydedilmez). Korumalı bağlantıda bir hedefle ilk kullanım bağlantı adı yazılarak onaylanır (backend
   zorlar, audit'e yazılır). db-safety-reviewer'dan geçti. Tarayıcıda mock ile denendi; **native uygulamada ve gerçek
   Claude API ile denenmedi** (testler HTTP'yi yerel sahte sunucuyla dener).
-- Testler: **148 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0035). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+  **Varsayılan sağlayıcı Claude Code** (ADR-0036, `ask/claude_code.rs`): panel makinedeki `claude`'u alt süreç olarak
+  başlatır (VS Code eklentisi gibi), API anahtarı ve API ücreti yok. Claude Code yalnızca `quarry-mcp`'nin
+  araçlarını görür (yerleşik araç, kullanıcı ayarı, başka MCP server yok) ve server sekmenin bağlantısına bağlıdır
+  (`QUARRY_MCP_CONNECTION`). Bayraklar ve araç listesi gerçek Claude Code 2.1.347 ile denendi (araç çağrısız tek
+  soru); gerçek bir bağlantıyla uçtan uca denenmedi.
+- Testler: **149 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0036). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 0. **Faz M, adım 2: MySQL / MariaDB** (kendi ADR'ı). İlk iş: motor bağımsız güvenlik mantığını (mod kararı, unlock
@@ -110,8 +115,9 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
-2. **Ask panelini native uygulamada gerçek Claude API anahtarıyla denemek** (Settings'ten anahtar girilir). Takipler
-   ADR-0035'te: OpenAI uyumlu sağlayıcı, Optimize SQL / Convert Dialect / Sample Data istemleri.
+2. **Ask panelini native uygulamada denemek:** `cd src-tauri && cargo build --bin quarry-mcp`, sonra
+   `npm run tauri dev`; AI erişimi açık bir bağlantıda soru sor (Claude Code girişiyle, anahtar gerekmez). Takipler
+   ADR-0036'da (`quarry-mcp`'yi pakete eklemek) ve ADR-0035'te (OpenAI uyumlu sağlayıcı, ek istemler).
 2a. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
    ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
    İnceleme bulguları kapatıldı (mühürlü izin, dosyadaki seviyeye güvenmeme, sunucu dosyası fonksiyonları);

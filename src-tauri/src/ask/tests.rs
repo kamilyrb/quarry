@@ -49,6 +49,8 @@ fn fixture() -> Fixture {
         .unwrap();
     let secrets = Arc::new(Memory::default());
     let audit = Arc::new(AuditLog::new(&dir));
+    // The Claude API, as the tests about keys expect; the default is Claude Code.
+    std::fs::write(dir.join(FILE_NAME), serde_json::to_vec(&api()).unwrap()).unwrap();
     let ask = Ask::new(&dir, &dir, secrets.clone(), audit.clone());
     Fixture {
         dir,
@@ -95,7 +97,7 @@ impl Fixture {
 
     fn with_key(self) -> Self {
         self.ask
-            .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+            .save_settings(api(), Some("sk-secret".into()))
             .unwrap();
         self
     }
@@ -107,10 +109,19 @@ impl Fixture {
     }
 }
 
+/// The Claude API with its default model: the provider that needs a key.
+fn api() -> ProviderSettings {
+    ProviderSettings {
+        provider: ProviderKind::Anthropic,
+        model: DEFAULT_MODEL.into(),
+        endpoint: None,
+    }
+}
+
 fn gateway(endpoint: &str) -> ProviderSettings {
     ProviderSettings {
         endpoint: Some(endpoint.into()),
-        ..Default::default()
+        ..api()
     }
 }
 
@@ -203,7 +214,7 @@ fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
     assert!(!fx.ask.settings().unwrap().has_key);
     let saved = fx
         .ask
-        .save_settings(ProviderSettings::default(), Some(" sk-secret ".into()))
+        .save_settings(api(), Some(" sk-secret ".into()))
         .unwrap();
     assert!(saved.has_key);
     assert_eq!(saved.base_url, "https://api.anthropic.com");
@@ -237,7 +248,7 @@ fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
 
     // An endpoint written into the file behind the app's back has no key either.
     fx.ask
-        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .save_settings(api(), Some("sk-secret".into()))
         .unwrap();
     std::fs::write(
         fx.dir.join(FILE_NAME),
@@ -248,7 +259,7 @@ fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
 
     // Nor has a model only the file names: a gateway may route by it.
     fx.ask
-        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .save_settings(api(), Some("sk-secret".into()))
         .unwrap();
     std::fs::write(
         fx.dir.join(FILE_NAME),
@@ -258,7 +269,7 @@ fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
     assert!(!fx.ask.settings().unwrap().has_key);
 
     fx.ask
-        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .save_settings(api(), Some("sk-secret".into()))
         .unwrap();
     assert!(!fx.ask.delete_key().unwrap().has_key);
     assert_eq!(fx.secrets.get(KEY_ACCOUNT).unwrap(), None);
@@ -288,14 +299,10 @@ fn the_endpoint_must_be_https_or_this_machine() {
     }
     let no_model = ProviderSettings {
         model: " ".into(),
-        ..Default::default()
+        ..api()
     };
     assert!(fx.ask.save_settings(no_model, None).is_err());
-    assert!(
-        fx.ask
-            .save_settings(ProviderSettings::default(), Some(" ".into()))
-            .is_err()
-    );
+    assert!(fx.ask.save_settings(api(), Some(" ".into())).is_err());
 }
 
 #[test]
@@ -315,7 +322,7 @@ fn a_new_destination_is_audited_for_every_connection_with_ai_access_first() {
     fx.save(&conn("off", Environment::Dev, AiAccess::Off), "pw");
 
     fx.ask
-        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .save_settings(api(), Some("sk-secret".into()))
         .unwrap();
     let first = fx.audit_events();
     assert_eq!(first.len(), 2, "{first:?}");
@@ -333,7 +340,7 @@ fn a_new_destination_is_audited_for_every_connection_with_ai_access_first() {
     // The model is not a destination.
     let model = ProviderSettings {
         model: "claude-sonnet-5-5".into(),
-        ..Default::default()
+        ..api()
     };
     fx.ask.save_settings(model, None).unwrap();
     assert_eq!(fx.audit_events().len(), 2);
@@ -345,6 +352,16 @@ fn a_new_destination_is_audited_for_every_connection_with_ai_access_first() {
     assert_eq!(events.len(), 4);
     assert_eq!(events[3]["from"], "anthropic https://api.anthropic.com");
     assert_eq!(events[3]["to"], "anthropic https://gw.example");
+
+    // Claude Code is a destination like any other, and the key does not stay behind.
+    fx.ask
+        .save_settings(ProviderSettings::default(), None)
+        .unwrap();
+    let events = fx.audit_events();
+    assert_eq!(events.len(), 6);
+    assert_eq!(events[5]["from"], "anthropic https://gw.example");
+    assert_eq!(events[5]["to"], "claude-code");
+    assert_eq!(fx.secrets.get(KEY_ACCOUNT).unwrap(), None);
     assert!(
         !fx.audit
             .recent(100)
@@ -753,5 +770,167 @@ async fn the_loop_runs_the_shared_tools_read_only_and_marks_the_history() {
         history
             .iter()
             .all(|e| e.source == "ask" && e.connection_id == "read")
+    );
+}
+
+/// Claude Code is stood in for by a script that records how it was started and plays back a
+/// stream. One test, so the script is written once and never while another thread starts it.
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_code_is_started_with_quarrys_tools_only_and_for_one_connection() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut fx = fixture();
+    let script = fx.dir.join("claude");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\ncat > \"$0.stdin\"\ncat \"$0.out\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fx.ask.cli = claude_code::Cli {
+        claude: Some(script.clone()),
+        mcp: Some("/somewhere/quarry-mcp".into()),
+    };
+    let side = |ext: &str| fx.dir.join(format!("claude.{ext}"));
+    let play = |lines: &[Value]| {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(side("out"), text).unwrap();
+        let _ = std::fs::remove_file(side("args"));
+    };
+    let init = |tools: Value| json!({"type": "system", "subtype": "init", "tools": tools});
+    let done = json!({"type": "result", "subtype": "success", "is_error": false, "result": "x"});
+
+    // Claude Code is the default and needs no key; one is not accepted for it either.
+    std::fs::remove_file(fx.dir.join(FILE_NAME)).unwrap();
+    let settings = fx.ask.settings().unwrap();
+    assert_eq!(settings.settings.provider, ProviderKind::ClaudeCode);
+    assert!(settings.has_key);
+    assert!(
+        fx.ask
+            .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+            .is_err()
+    );
+    assert!(
+        fx.ask
+            .save_settings(
+                ProviderSettings {
+                    model: "--dangerously-skip-permissions".into(),
+                    ..Default::default()
+                },
+                None
+            )
+            .is_err()
+    );
+
+    fx.save(&conn("schema", Environment::Dev, AiAccess::Schema), "pw");
+    fx.save(&conn("off", Environment::Dev, AiAccess::Off), "pw");
+    fx.save(&conn("prod", Environment::Prod, AiAccess::Read), "pw");
+
+    play(&[
+        init(json!(["mcp__quarry__search_schema"])),
+        json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Looking."}}}),
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Looking."},
+            {"type": "tool_use", "id": "t1", "name": "mcp__quarry__search_schema", "input": {"connection": "schema", "text": "users"}},
+            {"type": "tool_use", "id": "t2", "name": "mcp__quarry__run_query", "input": {"connection": "schema", "sql": "SELECT 1"}},
+        ]}}),
+        json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "[]"}]},
+            {"type": "tool_result", "tool_use_id": "t2", "is_error": true, "content": "not allowed"},
+        ]}}),
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}]}}),
+        done.clone(),
+    ]);
+    let none = Script::default();
+    let (result, events) = run(&fx, &request("schema", None), &none).await;
+    result.unwrap();
+    assert!(none.seen.lock().unwrap().is_empty(), "the API is not used");
+    assert_eq!(
+        events,
+        [
+            AskEvent::Text {
+                text: "Looking.".into()
+            },
+            AskEvent::Tool {
+                name: "search_schema".into(),
+                input: json!({"connection": "schema", "text": "users"}),
+                error: None,
+            },
+            AskEvent::Tool {
+                name: "run_query".into(),
+                input: json!({"connection": "schema", "sql": "SELECT 1"}),
+                error: Some("not allowed".into()),
+            },
+            AskEvent::Text {
+                text: "Done.".into()
+            },
+        ]
+    );
+    let args = std::fs::read_to_string(side("args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let after = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
+    assert_eq!(after("--tools"), "", "no built-in tool");
+    assert_eq!(after("--setting-sources"), "");
+    assert_eq!(after("--permission-mode"), "dontAsk");
+    assert!(args.contains(&"--strict-mcp-config"));
+    assert_eq!(
+        after("--allowedTools"),
+        "mcp__quarry__search_schema,mcp__quarry__describe_table",
+        "no run_query at the schema level"
+    );
+    let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
+    assert_eq!(
+        servers["mcpServers"]["quarry"],
+        json!({"command": "/somewhere/quarry-mcp", "args": [], "env": {"QUARRY_MCP_CONNECTION": "schema"}})
+    );
+    assert!(!args.contains(&"--model"), "Claude Code's own default");
+    assert!(
+        std::fs::read_to_string(side("stdin"))
+            .unwrap()
+            .contains("how many users signed up")
+    );
+
+    // A Claude Code that starts with anything but Quarry's tools is stopped.
+    play(&[
+        init(json!(["mcp__quarry__search_schema", "Bash"])),
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}),
+        done.clone(),
+    ]);
+    let (result, events) = run(&fx, &request("schema", None), &none).await;
+    assert!(result.unwrap_err().to_string().contains("Bash"));
+    assert!(events.is_empty());
+
+    // Its own failure (not signed in, over the limit) is the answer's error.
+    play(&[
+        init(json!([])),
+        json!({"type": "result", "subtype": "success", "is_error": true, "result": "Not logged in"}),
+    ]);
+    let err = run(&fx, &request("schema", None), &none)
+        .await
+        .0
+        .unwrap_err();
+    assert!(err.to_string().contains("Not logged in"), "{err}");
+    play(&[init(json!([]))]);
+    assert!(run(&fx, &request("schema", None), &none).await.0.is_err());
+
+    // Without AI access, and on a protected connection without its name, it is not started.
+    play(&[init(json!([])), done.clone()]);
+    assert!(run(&fx, &request("off", None), &none).await.0.is_err());
+    let err = run(&fx, &request("prod", None), &none).await.0.unwrap_err();
+    assert_eq!(err.code(), "confirmation_required");
+    assert!(!side("args").exists(), "Claude Code was not started");
+    run(&fx, &request("prod", Some("prod")), &none)
+        .await
+        .0
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(side("args"))
+            .unwrap()
+            .contains("mcp__quarry__run_query")
+    );
+    assert_eq!(
+        fx.audit_events().last().unwrap()["provider"],
+        json!("claude-code")
     );
 }

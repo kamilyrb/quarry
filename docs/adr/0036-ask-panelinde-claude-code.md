@@ -1,0 +1,69 @@
+# ADR-0036: Ask panelinin varsayılan modeli makinedeki Claude Code'dur
+
+- **Durum:** Kabul edildi
+- **Tarih:** 2026-12-15
+- **Karar verenler:** Kamil
+
+## Bağlam
+
+ADR-0035 Ask panelinin ilk sağlayıcısını Claude API olarak belirledi ve "Claude Code'u arka planda çalıştırmak"
+seçeneğini reddetti (yalnızca Claude'a özgü, Claude Code kurulu olmalı). Panel yazıldıktan sonra görüldü ki bu,
+Kamil'in beklediği şey değil: Claude API, mevcut Claude aboneliğinden ayrı, kullanıma göre ücretlendirilir. İstenen,
+VS Code eklentisinin yaptığı gibi panelin makinede zaten kurulu ve giriş yapılmış Claude'u kullanmasıdır.
+
+VS Code eklentisi kendi içinde bir model çalıştırmaz: Claude Code CLI'ını alt süreç olarak başlatır, onunla
+stdin / stdout üzerinden JSON satırlarıyla konuşur ve cevabı kendi panelinde gösterir. Hesap, Claude Code'un
+girişidir.
+
+## Karar
+
+1. **Varsayılan sağlayıcı `claude-code`'dur.** Panel soruyu, makinedeki `claude`'u alt süreç olarak başlatıp sorar
+   (`claude -p --output-format stream-json`), cevabı ve araç çağrılarını akıştan okuyup panele yazar. API anahtarı
+   yoktur; hangi hesapla giriş yapıldıysa o kullanılır. Claude API sağlayıcısı (ADR-0035) seçilebilir kalır.
+2. **Claude Code yalnızca Quarry'nin araçlarını görür.** Başlatılırken: yerleşik araçların hiçbiri verilmez
+   (`--tools ""`: kabuk, dosya, web yok), kullanıcının diğer MCP server'ları yüklenmez (`--strict-mcp-config`),
+   kullanıcı / proje ayarları, hook'lar ve izinler okunmaz (`--setting-sources ""`), izin sorulamaz
+   (`--permission-mode dontAsk`), boş bir dizinde ve oturum kaydı tutmadan çalışır. Tek MCP server `quarry-mcp`'dir
+   (ADR-0034). Claude Code başlarken bildirdiği araç listesinde Quarry'ninkilerden başka bir şey varsa süreç
+   soru gönderilmeden durdurulur (fail closed).
+3. **MCP server sekmenin bağlantısına bağlanır.** Panel `quarry-mcp`'yi `QUARRY_MCP_CONNECTION=<id>` ile başlatır;
+   server başka hiçbir bağlantıyı listelemez ve kullanmaz, sorguları History'ye "Ask" kaynağıyla yazar. ADR-0034'ün
+   bütün kontrolleri (seviye, mühürlü izin, zorunlu read-only, sunucu dosyası / parola katalogu reddi) aynı kodda,
+   aynen geçerlidir. `schema` seviyesinde `run_query` izin listesine de konmaz.
+4. **Ortamdaki anahtar ve adres kullanılmaz.** Süreç `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` ve
+   `ANTHROPIC_BASE_URL` olmadan başlatılır: anahtar API ücreti demektir, adres verinin başka yere gitmesi demektir.
+5. **ADR-0035'in sağlayıcı kuralları sürer.** Hedef `claude-code` olarak audit log'a yazılır (AI erişimi açık
+   bağlantı varken sağlayıcı değişince), korumalı bağlantıda ilk kullanım bağlantı adı yazılarak onaylanır, panel
+   verinin gittiği yeri her zaman gösterir. Araç çağrısı sınırı (cevap başına 30) burada da uygulanır.
+
+## Değerlendirilen alternatifler
+
+- **Yalnızca Claude API (ADR-0035'teki hâl):** abonelikten ayrı ücret. Varsayılan olmaktan çıktı, seçenek olarak
+  kaldı.
+- **Claude Agent SDK'yı uygulamaya gömmek:** aynı CLI'ı sarar, Node bağımlılığı getirir. Alt süreci doğrudan
+  başlatmak daha az kod.
+- **Aboneliğin OAuth token'ını okuyup API'yi doğrudan çağırmak:** Claude Code'un kimlik bilgisine dokunmak demek;
+  desteklenen bir yol değil. Reddedildi.
+- **Araçları Rust döngüsünde tutup Claude Code'a yalnızca metin sormak:** Claude Code araç döngüsünü kendi yürütür;
+  MCP server zaten aynı fonksiyonları çağırdığı için ikinci bir köprü gereksiz.
+
+## Sonuçlar
+
+- Olumlu: API anahtarı ve API ücreti yok; panel mevcut Claude hesabıyla çalışır; güvenlik kuralları hâlâ tek yerde
+  (MCP araçları).
+- Olumsuz / kabul edilen riskler:
+  - Makinede Claude Code kurulu ve giriş yapılmış olmalı; yoksa panel bunu söyler. `claude`, PATH'te ve
+    kurulumların bilinen dizinlerinde aranır.
+  - Verinin nereye gittiğine Claude Code karar verir (hesabı, kurum yönetimli ayarları). Quarry adresi mühürleyemez;
+    hedef "Claude Code" olarak gösterilir ve kaydedilir.
+  - Quarry, PATH'te bulduğu `claude` adlı programı çalıştırır; PATH'i değiştirebilen bir program araya girebilir
+    (aynı kullanıcıyla çalışan program zaten ADR-0034'ün kapsam dışı bıraktığı tehdittir).
+  - `quarry-mcp` uygulamanın yanında durmalıdır. Geliştirmede `cargo build --bin quarry-mcp` gerekir; `.app`
+    paketine eklenmesi (ADR-0034'teki takip) bu yol için de şart.
+  - `quarry-mcp` ayrı bir program olduğu için macOS keychain'i ilk okumada izin sorabilir (MCP ile aynı).
+  - Stop, Claude Code sürecini öldürür; o anda çalışan sorgu sunucuda bitene kadar sürebilir ve History'ye
+    yazılmayabilir (API yolunda yazılır).
+  - Sürüm bağımlılığı: bayraklar ve akış biçimi Claude Code 2.1.347 ile denendi; araç listesi kontrolü, bayrakları
+    tanımayan bir sürümde soruyu göndermeden durur.
+- Takip edilmesi gerekenler: `quarry-mcp`'nin pakete eklenmesi; native uygulamada gerçek bir bağlantıyla deneme;
+  Windows'ta `claude.cmd` kurulumları (şimdilik yalnızca `claude.exe` aranır).

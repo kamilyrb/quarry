@@ -436,7 +436,8 @@ export type AuditLine = AuditRecord | { event: "unreadable" };
 
 /** Where the Ask panel sends questions (ADR-0035). The API key is never part of it. */
 export interface ProviderSettings {
-  provider: "anthropic";
+  /** `claude-code`: the Claude Code installed on this machine, with its own sign-in and no API key (ADR-0036). */
+  provider: "claude-code" | "anthropic";
   model: string;
   /** Base URL of a gateway in front of the provider; empty for the provider's own. */
   endpoint?: string | null;
@@ -445,7 +446,7 @@ export interface ProviderSettings {
 export interface AskSettings extends ProviderSettings {
   /** The address requests go to. */
   baseUrl: string;
-  /** A key is stored for exactly this provider and endpoint. */
+  /** A key is stored for exactly this provider and endpoint; always true for Claude Code, which needs none. */
   hasKey: boolean;
 }
 

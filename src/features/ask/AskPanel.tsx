@@ -128,7 +128,7 @@ export function AskPanel({ tabId, connection, currentStatement, lastError, onIns
       <div className="ask-dest">
         <div><Icon name="cloud_upload" small />
           {settings
-            ? <span>{t("ask.sendsTo")} <b>{t(`ask.provider.${settings.provider}` as MessageKey)}</b> · <code>{settings.model}</code>
+            ? <span>{t("ask.sendsTo")} <b>{t(`ask.provider.${settings.provider}` as MessageKey)}</b> · <code>{settings.model || t("ask.model.default")}</code>
                 {settings.endpoint ? <> · <code>{settings.baseUrl}</code></> : null}</span>
             : <span>{loadError ?? t("ask.loading")}</span>}
         </div>
@@ -235,7 +235,7 @@ function ConfirmProvider({ connection: c, settings, onCancel, onConfirm }: {
       <p><span className="env-tag" style={{ color: envColor(c.env), borderColor: envColor(c.env) }}>{t(`env.${c.env}` as MessageKey)}</span>{" "}
         <b>{c.name}</b> · {c.database}{opensReadOnly(c) ? ` · ${t("mode.readOnly")}` : ""}</p>
       <div className="note-box warn"><Icon name="cloud_upload" /><div>
-        {t("ask.confirm.body", { provider: t(`ask.provider.${settings.provider}` as MessageKey), url: settings.baseUrl, model: settings.model })}{" "}
+        {t(settings.provider === "claude-code" ? "ask.confirm.bodyCli" : "ask.confirm.body", { provider: t(`ask.provider.${settings.provider}` as MessageKey), url: settings.baseUrl, model: settings.model || t("ask.model.default") })}{" "}
         {t(level === "read" ? "ask.confirm.read" : "ask.confirm.schema")}
       </div></div>
       <div className="note-box"><Icon name="receipt_long" /><div>{t("ask.confirm.audit")}</div></div>

@@ -1,6 +1,7 @@
 # ADR-0035: Uygulama içi Ask paneli ve model sağlayıcı soyutlaması
 
-- **Durum:** Kabul edildi
+- **Durum:** Kabul edildi; varsayılan sağlayıcı ve reddedilen "Claude Code'u arka planda çalıştırmak" alternatifi
+  ADR-0036 ile değişti (Claude API seçenek olarak kaldı)
 - **Tarih:** 2026-12-15
 - **Karar verenler:** Kamil
 
