@@ -585,9 +585,7 @@ async fn read_only_rejects_hidden_user_code() {
         }
     };
     checks.await;
-    rw.execute("DROP CAST (int AS quarry_t.ty)")
-        .await
-        .unwrap();
+    rw.execute("DROP CAST (int AS quarry_t.ty)").await.unwrap();
     rw.execute("DROP FUNCTION pg_catalog.quarry_cat()")
         .await
         .unwrap();
@@ -686,9 +684,7 @@ async fn schema_tree_lists_user_objects_in_read_only_sessions() {
             assert_eq!(scalar(&ro, "SHOW transaction_read_only").await, json!("on"));
         };
     checks.await;
-    rw.execute("DROP SCHEMA quarry_meta CASCADE")
-        .await
-        .unwrap();
+    rw.execute("DROP SCHEMA quarry_meta CASCADE").await.unwrap();
 }
 
 /// The generated DDL recreates the same structure: describe, drop, run the script, describe again.
@@ -1009,11 +1005,7 @@ async fn estimates_plan_writes_without_running_them() {
     };
     // Both session kinds; the read-only (production) one too, where the write itself would be blocked.
     for s in [&rw, &ro] {
-        let all = rows(
-            s.estimate_rows("DELETE FROM quarry_est.t")
-                .await
-                .unwrap(),
-        );
+        let all = rows(s.estimate_rows("DELETE FROM quarry_est.t").await.unwrap());
         assert!((4000.0..=6000.0).contains(&all), "{all}");
         let few = rows(
             s.estimate_rows("UPDATE quarry_est.t SET a = 1 WHERE id < 10")
@@ -1024,11 +1016,9 @@ async fn estimates_plan_writes_without_running_them() {
     }
     // A subquery's InitPlan is not the rows being deleted.
     let most = rows(
-        ro.estimate_rows(
-            "DELETE FROM quarry_est.t WHERE id > (SELECT min(id) FROM quarry_est.t)",
-        )
-        .await
-        .unwrap(),
+        ro.estimate_rows("DELETE FROM quarry_est.t WHERE id > (SELECT min(id) FROM quarry_est.t)")
+            .await
+            .unwrap(),
     );
     assert!(most > 100.0, "{most}");
     // Planned, never executed: the volatile nextval() did not run and nothing changed.
@@ -1101,17 +1091,12 @@ async fn estimates_plan_writes_without_running_them() {
         .execute("LOCK TABLE quarry_est.t IN ACCESS EXCLUSIVE MODE")
         .await
         .unwrap();
-    let blocked = ro
-        .estimate_rows("DELETE FROM quarry_est.t")
-        .await
-        .unwrap();
+    let blocked = ro.estimate_rows("DELETE FROM quarry_est.t").await.unwrap();
     assert_eq!(blocked.reason, Some("unavailable"), "{:?}", blocked.detail);
     locker.execute("ROLLBACK").await.unwrap();
     // The session is still usable afterwards.
     assert_eq!(scalar(&ro, "SELECT 1").await, json!(1));
-    rw.execute("DROP SCHEMA quarry_est CASCADE")
-        .await
-        .unwrap();
+    rw.execute("DROP SCHEMA quarry_est CASCADE").await.unwrap();
 }
 
 mod grid_edit {
@@ -1263,24 +1248,18 @@ mod grid_edit {
         rw.execute("ROLLBACK").await.unwrap();
         // Views and tables without a primary key are not editable.
         for name in ["v", "nokey"] {
-            let oid = match scalar(
-                &rw,
-                &format!("SELECT 'quarry_edit.{name}'::regclass::oid"),
-            )
-            .await
-            {
-                Value::String(s) => s.parse::<u32>().unwrap(),
-                Value::Number(n) => n.as_u64().unwrap() as u32,
-                other => panic!("{other:?}"),
-            };
+            let oid =
+                match scalar(&rw, &format!("SELECT 'quarry_edit.{name}'::regclass::oid")).await {
+                    Value::String(s) => s.parse::<u32>().unwrap(),
+                    Value::Number(n) => n.as_u64().unwrap() as u32,
+                    other => panic!("{other:?}"),
+                };
             assert!(
                 rw.edit_target(oid).await.unwrap().problem.is_some(),
                 "{name}"
             );
         }
-        rw.execute("DROP SCHEMA quarry_edit CASCADE")
-            .await
-            .unwrap();
+        rw.execute("DROP SCHEMA quarry_edit CASCADE").await.unwrap();
     }
 
     #[tokio::test]
@@ -1379,9 +1358,7 @@ mod grid_edit {
             scalar(&rw, "SELECT count(*) FROM quarry_edit.k").await,
             json!("1")
         );
-        rw.execute("DROP SCHEMA quarry_edit CASCADE")
-            .await
-            .unwrap();
+        rw.execute("DROP SCHEMA quarry_edit CASCADE").await.unwrap();
     }
 
     #[tokio::test]
@@ -1450,9 +1427,7 @@ mod grid_edit {
             scalar(&prod, "SHOW transaction_read_only").await,
             json!("on")
         );
-        rw.execute("DROP SCHEMA quarry_edit CASCADE")
-            .await
-            .unwrap();
+        rw.execute("DROP SCHEMA quarry_edit CASCADE").await.unwrap();
     }
 }
 
@@ -1669,9 +1644,7 @@ async fn pages_and_full_exports_re_run_reads_safely() {
         json!("off")
     );
     std::fs::remove_dir_all(dir).ok();
-    rw.execute("DROP SCHEMA quarry_page CASCADE")
-        .await
-        .unwrap();
+    rw.execute("DROP SCHEMA quarry_page CASCADE").await.unwrap();
 }
 
 /// The tunnel end to end, with a stand-in for `ssh` that forwards `-L` locally (no sshd here).
@@ -2077,14 +2050,9 @@ mod unlock {
         // Confirmed and audited: runs and commits.
         let r = write(&prod, insert, Some(&db), &audit).await.unwrap();
         assert_eq!(r.rows_affected, Some(1));
-        let r = write(
-            &prod,
-            "UPDATE quarry_unlock SET v = 'b'",
-            Some(&db),
-            &audit,
-        )
-        .await
-        .unwrap();
+        let r = write(&prod, "UPDATE quarry_unlock SET v = 'b'", Some(&db), &audit)
+            .await
+            .unwrap();
         assert_eq!(r.rows_affected, Some(1));
         assert_eq!(
             scalar(&admin, "SELECT v FROM quarry_unlock").await,
@@ -2229,14 +2197,10 @@ mod unlock {
             .execute("INSERT INTO quarry_adv VALUES (1, 0)")
             .await
             .unwrap();
-        let sql =
-            "UPDATE quarry_adv SET v = 7 WHERE id = 1 AND pg_advisory_lock(4244) IS NOT NULL";
+        let sql = "UPDATE quarry_adv SET v = 7 WHERE id = 1 AND pg_advisory_lock(4244) IS NOT NULL";
         let r = write(&prod, sql, Some(&db), &audit).await.unwrap();
         assert_eq!(r.rows_affected, Some(1));
-        assert_eq!(
-            scalar(&admin, "SELECT v FROM quarry_adv").await,
-            json!(7)
-        );
+        assert_eq!(scalar(&admin, "SELECT v FROM quarry_adv").await, json!(7));
         let held = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 4244";
         assert_eq!(scalar(&admin, held).await, json!("0"));
         admin.execute("DROP TABLE quarry_adv").await.unwrap();
@@ -2296,10 +2260,7 @@ mod unlock {
             e.rows_affected, None,
             "EXPLAIN ANALYZE does not report changed rows"
         );
-        for sql in [
-            "COPY quarry_cnt FROM STDIN",
-            "COPY quarry_cnt TO STDOUT",
-        ] {
+        for sql in ["COPY quarry_cnt FROM STDIN", "COPY quarry_cnt TO STDOUT"] {
             assert!(
                 matches!(
                     write(&prod, sql, Some(&db), &audit).await,

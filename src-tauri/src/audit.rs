@@ -314,8 +314,7 @@ mod tests {
     #[test]
     fn unwritable_location_is_an_error() {
         // A path under a regular file cannot be created.
-        let file =
-            std::env::temp_dir().join(format!("quarry-audit-file-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("quarry-audit-file-{}", std::process::id()));
         std::fs::write(&file, "x").unwrap();
         let log = AuditLog::new(&file.join("sub"));
         assert!(log.record(&conn(), AuditEvent::Lock).is_err());
