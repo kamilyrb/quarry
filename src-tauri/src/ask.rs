@@ -271,7 +271,10 @@ impl Ask {
             secrets,
             audit,
             running: Mutex::default(),
-            cli: claude_code::Cli::default(),
+            cli: claude_code::Cli {
+                cwd: data.join("ask-claude-code"),
+                ..Default::default()
+            },
         }
     }
 

@@ -24,6 +24,8 @@ const SERVER: &str = "quarry";
 pub(super) struct Cli {
     pub claude: Option<PathBuf>,
     pub mcp: Option<PathBuf>,
+    /// The directory Claude Code runs in: the app's own, so nobody else can put files there.
+    pub cwd: PathBuf,
 }
 
 fn failed(what: impl std::fmt::Display) -> AppError {
@@ -102,6 +104,15 @@ impl Cli {
             Some(p) => p.clone(),
             None => find_mcp()?,
         };
+        // The id binds the MCP server to the connection: nothing that could be empty or expanded.
+        if conn.id.is_empty()
+            || !conn
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(failed("this connection's id cannot be passed to it"));
+        }
         let prefix = format!("mcp__{SERVER}__");
         let allowed: Vec<String> = tool_specs(conn.ai_access)
             .iter()
@@ -119,8 +130,7 @@ impl Cli {
             conn.id
         );
         // An empty directory: no project settings, no CLAUDE.md, nothing to read.
-        let cwd = std::env::temp_dir().join("quarry-ask");
-        std::fs::create_dir_all(&cwd)?;
+        std::fs::create_dir_all(&self.cwd)?;
 
         let mut command = Command::new(&claude);
         command
@@ -136,14 +146,21 @@ impl Cli {
         if !model.is_empty() {
             command.args(["--model", model]);
         }
+        // The sign-in Claude Code has, not what the environment says: a key there would be billed
+        // as API use; another backend, address, account or telemetry target would send the data
+        // somewhere the panel does not show.
+        for (name, _) in std::env::vars_os() {
+            let name_text = name.to_string_lossy().to_uppercase();
+            if ["ANTHROPIC_", "CLAUDE", "OTEL_"]
+                .iter()
+                .any(|p| name_text.starts_with(p))
+                || name_text == "NODE_OPTIONS"
+            {
+                command.env_remove(&name);
+            }
+        }
         let mut child = command
-            .current_dir(&cwd)
-            // The sign-in Claude Code has, not a key or another address from the environment:
-            // a key would be billed as API use, an address would send the data elsewhere.
-            .env_remove("ANTHROPIC_API_KEY")
-            .env_remove("ANTHROPIC_AUTH_TOKEN")
-            .env_remove("ANTHROPIC_BASE_URL")
-            .env_remove("CLAUDECODE")
+            .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -153,7 +170,8 @@ impl Cli {
 
         // The question goes in on stdin, so nothing in it can be read as an option.
         let mut stdin = child.stdin.take().expect("piped");
-        stdin.write_all(question.as_bytes()).await?;
+        // A Claude Code that already exited is reported from its output below, not as a broken pipe.
+        let _ = stdin.write_all(question.as_bytes()).await;
         drop(stdin);
         let mut errors = child.stderr.take().expect("piped");
         let stderr = tokio::spawn(async move {
@@ -167,24 +185,36 @@ impl Cli {
         let mut calls: HashMap<String, (String, Value)> = HashMap::new();
         let mut made = 0;
         let mut streamed = false;
+        let mut checked = false;
         while let Some(line) = lines.next_line().await? {
             let Ok(event) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
             let blocks = || event["message"]["content"].as_array().into_iter().flatten();
-            match event["type"].as_str().unwrap_or_default() {
+            let kind = event["type"].as_str().unwrap_or_default();
+            if !checked && matches!(kind, "stream_event" | "assistant" | "user" | "result") {
+                return Err(failed(
+                    "it answered before saying which tools it has; stopped",
+                ));
+            }
+            match kind {
                 "system" if event["subtype"] == "init" => {
-                    // Fail closed: if this Claude Code did not honour the flags above, stop
-                    // before the question is sent.
-                    let tools = event["tools"].as_array().into_iter().flatten();
-                    if let Some(extra) = tools
-                        .filter_map(Value::as_str)
-                        .find(|t| !t.starts_with(&prefix))
-                    {
+                    // Fail closed: a Claude Code that did not honour the flags above is killed
+                    // before it can use a tool. (The question may already be on its way.)
+                    let ours = |t: &Value| t.as_str().is_some_and(|t| t.starts_with(&prefix));
+                    let only_ours = event["tools"]
+                        .as_array()
+                        .is_some_and(|tools| tools.iter().all(ours));
+                    let one_server = event["mcp_servers"]
+                        .as_array()
+                        .is_none_or(|servers| servers.len() <= 1);
+                    if !only_ours || !one_server {
                         return Err(failed(format!(
-                            "it started with the tool {extra}, which Quarry did not offer; nothing was sent"
+                            "it started with tools or MCP servers Quarry did not offer ({}); stopped before it could use them",
+                            event["tools"]
                         )));
                     }
+                    checked = true;
                 }
                 "stream_event" => {
                     let delta = &event["event"]["delta"];

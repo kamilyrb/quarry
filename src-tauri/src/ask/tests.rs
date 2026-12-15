@@ -788,10 +788,8 @@ async fn claude_code_is_started_with_quarrys_tools_only_and_for_one_connection()
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    fx.ask.cli = claude_code::Cli {
-        claude: Some(script.clone()),
-        mcp: Some("/somewhere/quarry-mcp".into()),
-    };
+    fx.ask.cli.claude = Some(script.clone());
+    fx.ask.cli.mcp = Some("/somewhere/quarry-mcp".into());
     let side = |ext: &str| fx.dir.join(format!("claude.{ext}"));
     let play = |lines: &[Value]| {
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -900,6 +898,16 @@ async fn claude_code_is_started_with_quarrys_tools_only_and_for_one_connection()
     let (result, events) = run(&fx, &request("schema", None), &none).await;
     assert!(result.unwrap_err().to_string().contains("Bash"));
     assert!(events.is_empty());
+
+    // So is one that does not say what it has, or says it in a shape Quarry does not know.
+    play(&[
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}),
+        done.clone(),
+    ]);
+    let (result, events) = run(&fx, &request("schema", None), &none).await;
+    assert!(result.is_err() && events.is_empty());
+    play(&[init(json!([{"name": "Bash"}])), done.clone()]);
+    assert!(run(&fx, &request("schema", None), &none).await.0.is_err());
 
     // Its own failure (not signed in, over the limit) is the answer's error.
     play(&[
