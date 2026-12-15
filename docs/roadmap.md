@@ -177,5 +177,5 @@ Kamil'in kararı (2026-10-30): hesap ve dağıtım işleri en sona.
 | Özellik | Zorluk | Not |
 |---|---|---|
 | Kod imzalama ve dağıtım (macOS / Windows) | 🟡 | Apple Developer hesabı gerekir (şimdilik yok). İmzayla: keychain her dev derlemesinde sormaz, Touch ID'li keychain (Data Protection, `RequireUserPresence`) ve prod write unlock'ta Touch ID / Windows Hello mümkün olur |
-| Uygulama adı değişikliği (gerekirse) | 🟢 | Görünen ad kolay; `identifier` (config klasörü) ve keychain servis adı değişirse tek seferlik taşıma gerekir |
+| Uygulama adı değişikliği ✅ | 🟢 | ADR-0031: Quarry. Eski `io.socradar.socviewer` verisi ve keychain şifreleri taşınmadı |
 
