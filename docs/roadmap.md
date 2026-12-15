@@ -105,7 +105,8 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 2a. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
    ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
    İnceleme bulguları kapatıldı (mühürlü izin, dosyadaki seviyeye güvenmeme, sunucu dosyası fonksiyonları);
-   kalan riskler ADR-0034'te. Gerçek macOS keychain'de elle deneme hâlâ yapılmadı.
+   kalan riskler ADR-0034'te. 2026-12-15'te gerçek macOS keychain ile uçtan uca denendi (Claude Code'dan `list_connections` ve `run_query`,
+   local bağlantı, `read`); saldırı senaryoları (önceden yerleştirilmiş öğeler) gerçek keychain'de denenmedi.
 3. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
 4. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
