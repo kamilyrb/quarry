@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import type { Api } from "./types";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Api, AskEvent } from "./types";
 
 export const tauriApi: Api = {
   getWorkspace: () => invoke("get_workspace"),
@@ -42,4 +42,13 @@ export const tauriApi: Api = {
   listSavedQueries: () => invoke("list_saved_queries"),
   saveQuery: (query) => invoke("save_query", { query }),
   deleteSavedQuery: (id) => invoke("delete_saved_query", { id }),
+  getAskSettings: () => invoke("get_ask_settings"),
+  setAskSettings: (settings, apiKey) => invoke("set_ask_settings", { settings, apiKey }),
+  deleteAskApiKey: () => invoke("delete_ask_api_key"),
+  ask: (request, onEvent) => {
+    const channel = new Channel<AskEvent>();
+    channel.onmessage = onEvent;
+    return invoke("ask", { request, onEvent: channel });
+  },
+  cancelAsk: (id) => invoke("cancel_ask", { id }),
 };

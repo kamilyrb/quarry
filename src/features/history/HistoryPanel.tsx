@@ -106,6 +106,7 @@ function Queries() {
                 {" "}<span className="env-tag" style={{ color: envColor(e.env), borderColor: envColor(e.env) }}>{t(`env.${e.env}` as MessageKey)}</span>
                 {e.runs > 1 && <> · ×{e.runs}</>}
                 {e.source === "mcp" && <> · <span className="env-tag" title={t("history.mcpHelp")}>{t("history.mcp")}</span></>}
+                {e.source === "ask" && <> · <span className="env-tag" title={t("history.askHelp")}>{t("history.ask")}</span></>}
                 {e.masked && <Icon name="visibility_off" small style={{ marginLeft: 4, verticalAlign: -3 }} />}</span>
               <span className={`r ${e.outcome === "ok" ? "" : "blocked"}`}>{status}</span>
               <code>{e.sql ?? t("history.withheld")}</code>
@@ -143,6 +144,8 @@ function Audit() {
         if (l.event === "unlock") detail = `${t("audit.minutes", { minutes: l.minutes })} · ${l.reason}`;
         if (l.event === "write") detail = l.statement + (l.redacted ? ` (${t("audit.redacted")})` : "") + (l.truncated ? " …" : "");
         if (l.event === "ai-access") detail = `${l.from} → ${l.to}`;
+        if (l.event === "ai-provider") detail = `${l.from ?? t("audit.noProvider")} → ${l.to}`;
+        if (l.event === "ai-provider-confirmed") detail = l.provider;
         if (l.event === "write-result") {
           bad = l.outcome !== "committed";
           detail = l.outcome === "committed"

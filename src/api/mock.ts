@@ -2,7 +2,7 @@
 import { creationNeedsConfirmation, opensReadOnly, protectedChanges } from "../safety/connection";
 import { inheritedSsh } from "../safety/environment";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
-import type { Api, ApiError, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
+import type { Api, ApiError, AskSettings, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
 
 const conn = (c: Omit<Connection, "port" | "readOnly"> & Partial<Connection>): Connection => ({ engine: "postgres", port: 5432, readOnly: false, ...c });
 
@@ -14,12 +14,12 @@ const sample: Workspace = {
     { id: "personal", name: "Personal", icon: "person", parent: null, sshHost: null },
   ],
   connections: [
-    conn({ id: "dev", name: "dev", group: "platform", env: "dev", host: "dev-db.internal", database: "app", user: "app_rw" }),
+    conn({ id: "dev", name: "dev", group: "platform", env: "dev", host: "dev-db.internal", database: "app", user: "app_rw", aiAccess: "read" }),
     conn({ id: "staging", name: "staging", group: "platform", env: "staging", host: "stg-db.internal", database: "app", user: "app_rw" }),
     conn({ id: "prod", name: "prod", group: "platform", env: "prod", host: "prod-db-01.internal", database: "app_prod", user: "kamil_ro" }),
     conn({ id: "prod-eu", name: "prod-eu", group: "platform-eu", env: "prod", host: "prod-eu-db.internal", database: "app_prod", user: "kamil_ro" }),
     conn({ id: "wh-dev", name: "warehouse-dev", group: "analytics", env: "dev", host: "wh-dev.internal", database: "warehouse", user: "analyst" }),
-    conn({ id: "wh", name: "warehouse", group: "analytics", env: "prod", host: "analytics.internal", database: "warehouse", user: "readonly_role" }),
+    conn({ id: "wh", name: "warehouse", group: "analytics", env: "prod", host: "analytics.internal", database: "warehouse", user: "readonly_role", aiAccess: "schema" }),
     conn({ id: "local", name: "local-pg", group: "personal", env: "local", host: "localhost", database: "app_dev", user: "kamil" }),
   ],
 };
@@ -140,6 +140,12 @@ export function createMockApi(initial: Workspace = sample): Api {
       sql: "UPDATE orders SET status = 'closed' WHERE id = :order_id;", kind: "write", connectionId: "prod", created: stamp, updated: stamp },
   ];
   const audit: AuditRecord[] = [];
+  // The Ask panel (ADR-0035). The mock starts with a key so the panel can be tried at once.
+  let askSettings: AskSettings = { provider: "anthropic", model: "claude-opus-5-5", endpoint: null, baseUrl: "https://api.anthropic.com", hasKey: true };
+  const destination = () => `${askSettings.provider} ${askSettings.baseUrl}`;
+  /** Protected connection id -> the destination its name was typed for. */
+  const askConfirmed = new Map<string, string>();
+  const askCancelled = new Set<string>();
   const auditLine = (connectionId: string) => {
     const c = ws.connections.find((x) => x.id === connectionId)!;
     return { at: new Date().toISOString(), connection_id: c.id, connection: c.name, env: c.env, host: c.host, port: c.port, database: c.database, user: c.user };
@@ -375,6 +381,80 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async readAuditLog(limit = 500) {
       return structuredClone(audit.slice(0, limit));
+    },
+    async getAskSettings() {
+      return { ...askSettings };
+    },
+    async setAskSettings(settings, apiKey) {
+      const model = settings.model.trim();
+      const endpoint = settings.endpoint?.trim().replace(/\/+$/, "") || null;
+      if (!model) fail({ code: "invalid", message: "choose a model" });
+      if (endpoint && !/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)([:/]|$))/.test(endpoint)) {
+        fail({ code: "invalid", message: "the endpoint must use https (http is allowed for localhost only): the API key is sent to it" });
+      }
+      const from = askSettings.hasKey ? destination() : null;
+      const baseUrl = endpoint ?? "https://api.anthropic.com";
+      const moved = from !== `${settings.provider} ${baseUrl}`;
+      askSettings = { provider: settings.provider, model, endpoint, baseUrl, hasKey: apiKey ? true : moved ? false : askSettings.hasKey };
+      if (moved) {
+        for (const c of ws.connections) {
+          if ((c.aiAccess ?? "off") !== "off") audit.unshift({ ...auditLine(c.id), event: "ai-provider", from, to: destination() });
+        }
+      }
+      return { ...askSettings };
+    },
+    async deleteAskApiKey() {
+      askSettings = { ...askSettings, hasKey: false };
+      return { ...askSettings };
+    },
+    async ask(request, onEvent) {
+      const c = ws.connections.find((x) => x.id === request.connectionId) ?? fail({ code: "invalid", message: `unknown connection ${request.connectionId}` });
+      const level = c.aiAccess ?? "off";
+      if (level === "off") fail({ code: "invalid", message: `Quarry does not allow this for '${c.name}' (AI access: off); it can be changed in the connection's settings` });
+      if (!askSettings.hasKey) fail({ code: "invalid", message: "no API key is stored for the model provider as it is set now; open the Ask settings and save them with the key" });
+      if ((c.env === "prod" || opensReadOnly(c)) && askConfirmed.get(c.id) !== destination()) {
+        if (request.confirmation !== c.name) {
+          fail({ code: "confirmation_required", message: `sending '${c.name}' to ${destination()} for the first time needs a typed confirmation of its name` });
+        }
+        audit.unshift({ ...auditLine(c.id), event: "ai-provider-confirmed", provider: destination() });
+        askConfirmed.set(c.id, destination());
+      }
+      // A canned answer, streamed in pieces like the real one.
+      const pause = async () => {
+        await new Promise((r) => setTimeout(r, 60));
+        if (askCancelled.delete(request.id)) fail({ code: "cancelled", message: "cancelled before it started" });
+      };
+      const say = async (text: string) => {
+        for (const piece of text.match(/\S+\s*|\s+/g) ?? []) {
+          await pause();
+          onEvent({ type: "text", text: piece });
+        }
+      };
+      const tool = async (name: string, input: Record<string, unknown>) => {
+        await pause();
+        onEvent({ type: "tool", name, input, error: null });
+      };
+      const sql = request.text.trim().replace(/;\s*$/, "");
+      if (request.action === "generate") {
+        const query = "SELECT date_trunc('day', created_at) AS day, count(*) AS signups\nFROM public.users\nWHERE created_at >= now() - interval '7 days'\nGROUP BY 1\nORDER BY 1;";
+        await say("Looking at the schema first. ");
+        await tool("search_schema", { text: "users" });
+        await tool("describe_table", { schema: "public", table: "users" });
+        if (level === "read") {
+          await tool("run_query", { sql: "SELECT count(*) FROM public.users WHERE created_at >= now() - interval '7 days'" });
+          record(c.id, "SELECT count(*) FROM public.users WHERE created_at >= now() - interval '7 days'", null, null);
+          history[0] = { ...history[0], source: "ask", kind: "read", rows: 1, durationMs: 4 };
+        }
+        await say(`\n\n(mock answer) Signups per day for the last week:\n\n\`\`\`sql\n${query}\n\`\`\`\n\nIt only reads \`public.users\`; \`created_at\` is a timestamptz, so days follow the session time zone.`);
+      } else if (request.action === "explain") {
+        await say(`(mock answer) This statement reads from the tables it names and changes nothing:\n\n\`\`\`sql\n${sql}\n\`\`\`\n\nIt returns one row per match; add a LIMIT if the table is large.`);
+      } else {
+        await tool("search_schema", { text: "users" });
+        await say(`(mock answer) The error was: ${request.error ?? "(no message)"}\n\nA likely fix:\n\n\`\`\`sql\nSELECT id, email FROM public.users LIMIT 100;\n\`\`\`\n\nCheck the column names against the table before running it.`);
+      }
+    },
+    async cancelAsk(id) {
+      askCancelled.add(id);
     },
     async fetchPage(connectionId, sql, offset, limit) {
       if (!/^\s*(select|with|values|table)\b/i.test(sql)) fail({ code: "invalid", message: "only a SELECT can be paged or exported in full" });

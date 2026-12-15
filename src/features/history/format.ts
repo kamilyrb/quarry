@@ -29,4 +29,6 @@ export const auditIcon: Record<AuditRecord["event"], string> = {
   write: "edit",
   "write-result": "task_alt",
   "ai-access": "smart_toy",
+  "ai-provider": "cloud_sync",
+  "ai-provider-confirmed": "verified_user",
 };

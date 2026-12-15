@@ -48,6 +48,8 @@ export interface RunState {
   running: boolean;
   result: QueryResult | null;
   error: ApiError | null;
+  /** The statement `error` is about, for "Fix error" in the Ask panel. */
+  errorText?: string;
   blocked: { kind: string } | null;
   mark: { from: number; to: number } | null;
   log: LogLine[];

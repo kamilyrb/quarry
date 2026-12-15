@@ -45,7 +45,7 @@ export interface Connection {
   readOnly: boolean;
   /** PEM file with the CA certificate(s) to trust instead of the system's (ADR-0029). */
   caCert?: string | null;
-  /** What the MCP server for Claude Code may do with it (ADR-0034); missing means off. */
+  /** What a model may do with it, through the Ask panel or the MCP server for Claude Code (ADR-0034, ADR-0035); missing means off. */
   aiAccess?: AiAccess;
 }
 
@@ -398,8 +398,8 @@ export interface HistoryEntry {
   durationMs: number | null;
   /** Consecutive identical runs folded into one entry. */
   runs: number;
-  /** `mcp` when the MCP server for Claude Code ran it (ADR-0034). */
-  source: "console" | "mcp";
+  /** `mcp` when the MCP server for Claude Code ran it (ADR-0034), `ask` when the Ask panel's model did (ADR-0035). */
+  source: "console" | "mcp" | "ask";
 }
 
 export interface HistoryQuery {
@@ -426,11 +426,48 @@ export type AuditRecord = {
   | { event: "expired" }
   | { event: "write"; statement: string; kind: StatementKind; truncated: boolean; redacted: boolean }
   | { event: "ai-access"; from: AiAccess; to: AiAccess }
+  | { event: "ai-provider"; from: string | null; to: string }
+  | { event: "ai-provider-confirmed"; provider: string }
   | { event: "write-result"; outcome: "committed" | "failed" | "unknown"; rows_affected: number | null; error: string | null }
 );
 
 /** A line that could not be parsed (e.g. cut off by a crash) arrives as `{ event: "unreadable" }`. */
 export type AuditLine = AuditRecord | { event: "unreadable" };
+
+/** Where the Ask panel sends questions (ADR-0035). The API key is never part of it. */
+export interface ProviderSettings {
+  provider: "anthropic";
+  model: string;
+  /** Base URL of a gateway in front of the provider; empty for the provider's own. */
+  endpoint?: string | null;
+}
+
+export interface AskSettings extends ProviderSettings {
+  /** The address requests go to. */
+  baseUrl: string;
+  /** A key is stored for exactly this provider and endpoint. */
+  hasKey: boolean;
+}
+
+export type AskAction = "generate" | "explain" | "fix";
+
+export interface AskRequest {
+  /** Chosen by the caller, for `cancelAsk`. */
+  id: string;
+  connectionId: string;
+  action: AskAction;
+  /** The question (generate), or the statement (explain, fix). */
+  text: string;
+  /** The error the statement failed with (fix). */
+  error?: string | null;
+  /** The connection's name, typed to let the current provider see a protected connection. */
+  confirmation?: string | null;
+}
+
+export type AskEvent =
+  | { type: "text"; text: string }
+  /** A tool the model called, after it ran; `error` is what the model was told when it failed. */
+  | { type: "tool"; name: string; input: Record<string, unknown>; error: string | null };
 
 export type ApiErrorCode =
   | "io"
@@ -533,4 +570,18 @@ export interface Api {
   deleteSavedQuery(id: string): Promise<void>;
   /** The newest audit events, newest first (default 500). */
   readAuditLog(limit?: number): Promise<AuditLine[]>;
+  getAskSettings(): Promise<AskSettings>;
+  /**
+   * Saves the provider and, in the same call, the API key for it (keychain only). A changed provider
+   * or endpoint is audited, and without `apiKey` the stored key is removed rather than sent there.
+   */
+  setAskSettings(settings: ProviderSettings, apiKey: string | null): Promise<AskSettings>;
+  deleteAskApiKey(): Promise<AskSettings>;
+  /**
+   * Asks the model about one connection; the answer streams to `onEvent`. Needs AI access on the
+   * connection; rejects with `confirmation_required` on the first use of a provider on a protected
+   * one. Nothing in the answer is run.
+   */
+  ask(request: AskRequest, onEvent: (event: AskEvent) => void): Promise<void>;
+  cancelAsk(id: string): Promise<void>;
 }

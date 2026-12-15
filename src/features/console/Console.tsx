@@ -13,6 +13,7 @@ import { formatRemaining } from "../../components/useNow";
 import { emptyRun, supports, useApp, useSupports, type ConsoleTab } from "../../state/store";
 import { ResultGrid } from "./ResultGrid";
 import { ExportDialog } from "../export/ExportDialog";
+import { AskPanel } from "../ask/AskPanel";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import {
   blockReason, byteToUtf16, confirmReasons, errorOffset, statementAt, toEditor, type ConfirmReason, type EditorStatement,
@@ -39,6 +40,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   const [pending, setPending] = useState<Pending | null>(null);
   const [exporting, setExporting] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [asking, setAsking] = useState(false);
   const edits = useApp((s) => s.edits[tab.id]) ?? emptyEdits;
   const setEdits = useApp((s) => s.setEdits);
   // Grid editing (ADR-0026): only reads of one table with its primary key, on a writable session.
@@ -145,7 +147,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   /** Shows an error and marks where it happened, when the backend says. */
   const fail = (error: ApiError, range: { from: number; to: number } | null, stmtText: string) => {
     setPanel("results");
-    updateRun(tab.id, { running: false, result: null, error, blocked: null },
+    updateRun(tab.id, { running: false, result: null, error, errorText: stmtText, blocked: null },
       { level: "err", text: `${error.sqlstate ? `[${error.sqlstate}] ` : ""}${error.message}` });
     if (!range) return;
     if (error.position) {
@@ -205,6 +207,36 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
 
   const cancel = () => { void api.cancelQuery(connection.id).catch(() => {}); };
 
+  /** For the Ask panel: the selection, or the statement under the cursor (all the text if it cannot be parsed). */
+  const currentStatement = async (): Promise<string | null> => {
+    const view = editor.current?.view();
+    if (!view) return null;
+    const doc = view.state.doc.toString();
+    const sel = view.state.selection.main;
+    if (!sel.empty) return doc.slice(sel.from, sel.to);
+    try {
+      const stmts = toEditor(doc, await api.classifySql(doc, connection.engine));
+      const at = statementAt(doc, stmts, sel.head) ?? (stmts.length === 1 ? stmts[0] : null);
+      return at ? doc.slice(at.from, at.to) : null;
+    } catch {
+      return doc.trim() || null;
+    }
+  };
+
+  /** Puts SQL from an answer into the editor, selected, and never runs it (ADR-0035). */
+  const insert = (sql: string) => {
+    const view = editor.current?.view();
+    if (!view) return;
+    const sel = view.state.selection.main;
+    const end = view.state.doc.length;
+    // Over the selection if there is one; otherwise on its own lines at the end.
+    const [from, to, text] = sel.empty ? [end, end, `${end && !/\n\s*$/.test(view.state.doc.toString()) ? "\n\n" : ""}${sql}\n`] : [sel.from, sel.to, sql];
+    const start = from + text.indexOf(sql);
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: start, head: start + sql.length }, scrollIntoView: true });
+    view.focus();
+    useApp.getState().showSnack("input", t("ask.inserted"));
+  };
+
   /** Saves the selection, or the whole editor (ADR-0022); a console opened from a saved query updates it. */
   const save = () => {
     const view = editor.current?.view();
@@ -220,6 +252,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     : "";
 
   return (
+    <div className={`console-wrap ${asking ? "with-ask" : ""}`}>
     <section className="view v-console on">
       <header>
       <div className="toolbar">
@@ -242,6 +275,10 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
         <select id={`limit-${tab.id}`} className="sel" value={tab.rowLimit} onChange={(e) => setTabLimit(tab.id, Number(e.target.value))}>
           {ROW_LIMITS.map((n) => <option key={n} value={n}>{n.toLocaleString("en-US")}</option>)}
         </select>
+        <span className="div" />
+        <button className={`chip ${asking ? "on" : ""}`} aria-pressed={asking} title={t("ask.toggle")} onClick={() => setAsking(!asking)}>
+          <Icon name="smart_toy" />{t("ask.title")}
+        </button>
         <span className="sp" />
         {session && <span className="lbl">PostgreSQL {session.serverVersion}{session.encrypted ? " · TLS" : ""}</span>}
         {unlocked
@@ -312,6 +349,11 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
           onRun={(confirmation) => { const p = pending; setPending(null); void execute(p.text, p.range, p.statement, p.limit, confirmation); }} />
       )}
     </section>
+    {asking && (
+      <AskPanel tabId={tab.id} connection={connection} currentStatement={currentStatement} onInsert={insert} onClose={() => setAsking(false)}
+        lastError={run.error ? { message: `${run.error.sqlstate ? `[${run.error.sqlstate}] ` : ""}${run.error.message}`, statement: run.errorText ?? "" } : null} />
+    )}
+    </div>
   );
 
   function renderEditStrip() {
