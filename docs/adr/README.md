@@ -6,7 +6,7 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 |------|-----------------------------------------------------------------------------------------|---------------|------------|
 | 0001 | [ADR kullanımı](0001-adr-kullanimi.md)                                                  | Kabul edildi  | 2026-10-23 |
 | 0002 | [Tauri 2 + React + TypeScript](0002-tauri-react-typescript.md)                          | Kabul edildi  | 2026-10-23 |
-| 0003 | [İlk hedef PostgreSQL](0003-ilk-hedef-postgresql.md)                                    | Kabul edildi  | 2026-10-23 |
+| 0003 | [İlk hedef PostgreSQL](0003-ilk-hedef-postgresql.md)                                    | Superseded by ADR-0032 | 2026-10-23 |
 | 0004 | [Ortam etiketleri ve read-only koruma](0004-ortam-etiketleri-ve-read-only-koruma.md)    | Kabul edildi  | 2026-10-23 |
 | 0005 | [Material 3 tasarım dili](0005-material-3-tasarim-dili.md)                              | Kabul edildi  | 2026-10-23 |
 | 0006 | [Arayüz dili İngilizce](0006-arayuz-dili-ingilizce.md)                                  | Kabul edildi  | 2026-10-23 |
@@ -35,3 +35,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0029 | [Bağlantı başına özel CA sertifikası (TLS)](0029-ozel-ca-sertifikasi.md)                       | Kabul edildi  | 2026-10-30 |
 | 0030 | [XLSX export](0030-xlsx-export.md)                                                         | Kabul edildi  | 2026-10-30 |
 | 0031 | [Proje adı Quarry](0031-proje-adi-quarry.md)                                             | Kabul edildi  | 2026-12-15 |
+| 0032 | [Çoklu veritabanı desteği ve driver soyutlaması](0032-coklu-veritabani.md)                 | Kabul edildi  | 2026-12-15 |

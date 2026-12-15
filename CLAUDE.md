@@ -1,7 +1,8 @@
 # Quarry
 
 DataGrip'ten ilham alan, cross-platform (macOS / Windows / Linux) masaüstü veritabanı istemcisi.
-İlk hedef veritabanı: **PostgreSQL**.
+Bugün **PostgreSQL**; sırada MySQL / MariaDB ve MongoDB, sonra Elasticsearch, Cassandra… (ADR-0032).
+Motorlar bir driver soyutlamasının arkasındadır; güvenlik kuralları her motorda geçerlidir.
 
 ## Temel ilke: güvenlik önce
 

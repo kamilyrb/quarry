@@ -4,12 +4,14 @@
 
 # Quarry
 
-**A PostgreSQL client that makes prod hard to break by accident.**
+**A database client that makes prod hard to break by accident.**
 
 <p>
   <img alt="Status" src="https://img.shields.io/badge/status-active%20development-f59e0b?style=flat-square">
   <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square">
-  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-first%20target-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-supported-4169E1?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="MySQL" src="https://img.shields.io/badge/MySQL%20%2F%20MariaDB-next-4479A1?style=flat-square&logo=mysql&logoColor=white">
+  <img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-planned-47A248?style=flat-square&logo=mongodb&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/license-private-lightgrey?style=flat-square">
 </p>
 <p>
@@ -137,6 +139,7 @@ flowchart LR
 |---|---|---|
 | **1 · Core** | Connections, keychain, schema tree, console, grid, read-only protection, theme | ![](https://img.shields.io/badge/-done-22c55e?style=flat-square) |
 | **2 · Daily work** | Editing, DDL, history, saved queries, ⌘K, export, SSH, custom CA, Health core | ![](https://img.shields.io/badge/-done%20(mTLS%20left)-22c55e?style=flat-square) |
+| **M · Multi-database** | Driver abstraction, then MySQL / MariaDB, then MongoDB; Elasticsearch, Cassandra later ([ADR-0032](docs/adr/0032-coklu-veritabani.md)) | ![](https://img.shields.io/badge/-next-3b82f6?style=flat-square) |
 | **3 · Smart features** | Context-aware autocomplete, visual EXPLAIN, ✅ ER diagram, cross-environment schema diff | ![](https://img.shields.io/badge/-in%20progress-f59e0b?style=flat-square) |
 | **4 · Performance insights** | Active sessions, locks, cancel / kill, index health, replication, `pg_stat_statements`, bloat | ![](https://img.shields.io/badge/-planned-94a3b8?style=flat-square) |
 | **5 · Dashboards** | Charts from results, dashboards from saved queries, always read-only | ![](https://img.shields.io/badge/-planned-94a3b8?style=flat-square) |

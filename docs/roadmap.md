@@ -5,6 +5,8 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 ## Durum (2026-12-15) — yeni oturum buradan devam eder
 
 **Son değişiklik:** proje adı SocViewer → **Quarry** (ADR-0031), private GitHub reposu `kamilyrb/quarry`.
+**Yeni yön (ADR-0032):** Quarry çoklu veritabanı aracı olacak. Sıradaki iş **Faz M** (aşağıda): önce driver
+soyutlaması, sonra MySQL / MariaDB, sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
 - **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
@@ -75,6 +77,7 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
+0. **Faz M, adım 1:** PostgreSQL kodunu davranış değiştirmeden driver soyutlamasının arkasına taşı (ADR-0032).
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
@@ -127,6 +130,16 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 | Audit log, write unlock, onay akışları ✅ | 🟢 | Audit görüntüleyici History panelinde |
 | **Health çekirdeği** ✅ (Insights, ADR-0021): XID wraparound riski (veritabanı + tablo), tabloların vacuum / analyze durumu, ölü satır oranı, autovacuum eşiğine kalan, çalışan vacuum'lar | 🟡 | `pg_stat_user_tables`, `pg_stat_progress_vacuum`, `age(relfrozenxid)`. Faz 4'ün ilk dilimi öne alındı: prod güvenliğiyle doğrudan ilgili |
 | Tahmini etkilenecek satır sayısı ✅ | 🟡 | ADR-0024; EXPLAIN tahmini, kesin sayı değil. UI bunu "tahmin" olarak söylemeli |
+
+## Faz M: Çoklu veritabanı (ADR-0032) — sıradaki
+
+| Özellik | Zorluk | Not |
+|---|---|---|
+| Driver soyutlaması, yetenek listesi, bağlantıda `engine` alanı | 🔴 | Davranış değişmez; mevcut testler aynen geçmeli. `db-safety-reviewer`'dan geçer |
+| MySQL / MariaDB | 🔴 | Kendi ADR'ı. `START TRANSACTION READ ONLY` + fail-closed sınıflandırıcı; DDL örtük commit ve `TEMPORARY` tablolar test edilmeli |
+| MongoDB | 🔴 | Kendi ADR'ı. JS çalıştırmayan konsol, okuma komutu izin listesi, belge görünümü (önce mockup) |
+| Elasticsearch, Cassandra ve diğerleri | 🔴 | Her biri kendi ADR'ıyla |
+| Motor başına read-only garanti gücü ve UI uyarısı | 🟡 | Garanti tam değilse prod'da kalıcı uyarı, read-only kullanıcı önerisi |
 
 ## Faz 3: Akıllı özellikler
 

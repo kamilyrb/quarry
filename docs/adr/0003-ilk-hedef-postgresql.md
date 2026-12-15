@@ -1,6 +1,6 @@
 # ADR-0003: İlk desteklenen veritabanı PostgreSQL
 
-- **Durum:** Kabul edildi
+- **Durum:** Superseded by ADR-0032
 - **Tarih:** 2026-10-23
 - **Karar verenler:** Kamil
 
