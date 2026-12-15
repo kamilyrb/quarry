@@ -90,8 +90,18 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   2026-11-10'da yazıldı, 2026-12-15'te driver soyutlamasının üstüne taşındı (izin artık motoru da içerir);
   Claude Code'a bağlanıp gerçek bir soruyla denenmedi. Kurulum: `cd src-tauri && cargo build --release --bin
   quarry-mcp`, sonra `claude mcp add quarry -- <repo>/src-tauri/target/release/quarry-mcp`.
-- Testler: **135 Rust** (44'ü gerçek PostgreSQL ister, yoksa atlanır) + **90 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Ask paneli** (ADR-0035): konsolun yanında panel (`src/features/ask/`): Generate SQL / Explain SQL / Fix error,
+  akan cevap, SQL blokları için "Insert into editor" (SQL'i hiçbir zaman kendi çalıştırmaz). Backend
+  `src-tauri/src/ask.rs`: küçük `Provider` arayüzü, tek uygulama Claude Messages API (`ask/anthropic.rs`,
+  varsayılan model `claude-opus-5-5`, model ve uç nokta ayarlanabilir). Araç döngüsü Rust'ta ve MCP ile aynı
+  `mcp::Tools` fonksiyonlarını çağırır (seviye, mühürlü izin, zorunlu read-only, sunucu dosyası reddi; History'de
+  "Ask" işaretli). API anahtarı yalnızca keychain'de, hedefle (sağlayıcı + uç nokta) birlikte mühürlü: hedef
+  değişince anahtar yeniden girilir. AI erişimi açık bağlantı varken hedef değişimi önce audit log'a yazılır
+  (yazılamazsa kaydedilmez). Korumalı bağlantıda bir hedefle ilk kullanım bağlantı adı yazılarak onaylanır (backend
+  zorlar, audit'e yazılır). db-safety-reviewer'dan geçti. Tarayıcıda mock ile denendi; **native uygulamada ve gerçek
+  Claude API ile denenmedi** (testler HTTP'yi yerel sahte sunucuyla dener).
+- Testler: **148 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0035). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 0. **Faz M, adım 2: MySQL / MariaDB** (kendi ADR'ı). İlk iş: motor bağımsız güvenlik mantığını (mod kararı, unlock
@@ -100,8 +110,8 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
-2. Uygulama içi **Ask paneli** (ADR-0035, karar verildi, kod yok): SQL üret / açıkla / hatayı düzelt; seçilebilir
-   sağlayıcı, ilk uygulama Claude API. MCP araçlarını kullanır.
+2. **Ask panelini native uygulamada gerçek Claude API anahtarıyla denemek** (Settings'ten anahtar girilir). Takipler
+   ADR-0035'te: OpenAI uyumlu sağlayıcı, Optimize SQL / Convert Dialect / Sample Data istemleri.
 2a. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
    ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
    İnceleme bulguları kapatıldı (mühürlü izin, dosyadaki seviyeye güvenmeme, sunucu dosyası fonksiyonları);

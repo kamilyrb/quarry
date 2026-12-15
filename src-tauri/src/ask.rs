@@ -40,6 +40,8 @@ pub fn confirmed_account(connection_id: &str) -> String {
 const DEFAULT_MODEL: &str = "claude-opus-5-5";
 /// Model turns in one answer; a model that still calls tools after this many is stopped.
 const MAX_TURNS: usize = 12;
+/// Tool calls in one answer: text read from the database must not turn into unbounded load on it.
+const MAX_CALLS: usize = 30;
 /// Rows a model's query may return; the MCP server's default.
 const MAX_ROWS: u32 = 100;
 
@@ -266,7 +268,8 @@ impl Ask {
         Ok(seal_fields(
             &app_seal_key(&*self.secrets)?,
             "quarry-ask-provider-v1",
-            &[&settings.destination(), key],
+            // The model too: a gateway may route by it, so an edited file must not pick another.
+            &[&settings.destination(), &settings.model, key],
         ))
     }
 
@@ -381,13 +384,7 @@ impl Ask {
         let stop = Arc::new(Notify::new());
         let running = || self.running.lock().unwrap_or_else(|e| e.into_inner());
         running().insert(req.id.clone(), stop.clone());
-        let result = tokio::select! {
-            r = self.answer(req, provider, emit) => r,
-            () = stop.notified() => {
-                self.tools.cancel(&req.connection_id).await;
-                Err(AppError::Cancelled)
-            }
-        };
+        let result = self.answer(req, provider, emit, &stop).await;
         running().remove(&req.id);
         result
     }
@@ -397,6 +394,7 @@ impl Ask {
         req: &AskRequest,
         provider: impl FnOnce(&ProviderSettings, &str) -> AppResult<P>,
         emit: &(dyn Fn(AskEvent) + Send + Sync),
+        stop: &Notify,
     ) -> AppResult<()> {
         // The connection as the app granted it: with AI access off nothing leaves the machine.
         let granted = self.tools.granted(&req.connection_id, AiAccess::Schema)?;
@@ -413,12 +411,13 @@ impl Ask {
         let tools = tool_specs(conn.ai_access);
         let system = system_prompt(conn);
         let mut messages = vec![Message::User(question(req))];
+        let mut calls = 0;
         for _ in 0..MAX_TURNS {
-            let turn = provider
-                .turn(&system, &messages, &tools, &|text| {
-                    emit(AskEvent::Text { text: text.into() })
-                })
-                .await?;
+            let on_text = |text: &str| emit(AskEvent::Text { text: text.into() });
+            let turn = tokio::select! {
+                turn = provider.turn(&system, &messages, &tools, &on_text) => turn?,
+                () = stop.notified() => return Err(AppError::Cancelled),
+            };
             if turn.calls.is_empty() {
                 return Ok(());
             }
@@ -427,7 +426,25 @@ impl Ask {
             for call in turn.calls {
                 // Every call goes through the tools' own checks again: the level may have been
                 // lowered since the answer started.
-                let out = self.call(&conn.id, &call).await;
+                calls += 1;
+                if calls > MAX_CALLS {
+                    return Err(AppError::Invalid(format!(
+                        "stopped: the model made more than {MAX_CALLS} tool calls"
+                    )));
+                }
+                let out = {
+                    let work = self.call(&conn.id, &call);
+                    tokio::pin!(work);
+                    tokio::select! {
+                        out = &mut work => out,
+                        () = stop.notified() => {
+                            // The statement is cancelled, not dropped: it ran, so it reaches History.
+                            self.tools.cancel(&conn.id).await;
+                            let _ = work.await;
+                            return Err(AppError::Cancelled);
+                        }
+                    }
+                };
                 let error = out.as_ref().err().map(ToString::to_string);
                 emit(AskEvent::Tool {
                     name: call.name,

@@ -219,11 +219,11 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       const at = statementAt(doc, stmts, sel.head) ?? (stmts.length === 1 ? stmts[0] : null);
       return at ? doc.slice(at.from, at.to) : null;
     } catch {
-      return doc.trim() || null;
+      return null; // never the whole editor by accident: the user selects what to send
     }
   };
 
-  /** Puts SQL from an answer into the editor, selected, and never runs it (ADR-0035). */
+  /** Puts SQL from an answer into the editor and never runs it (ADR-0035). */
   const insert = (sql: string) => {
     const view = editor.current?.view();
     if (!view) return;
@@ -232,8 +232,8 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     // Over the selection if there is one; otherwise on its own lines at the end.
     const [from, to, text] = sel.empty ? [end, end, `${end && !/\n\s*$/.test(view.state.doc.toString()) ? "\n\n" : ""}${sql}\n`] : [sel.from, sel.to, sql];
     const start = from + text.indexOf(sql);
-    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: start, head: start + sql.length }, scrollIntoView: true });
-    view.focus();
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: start + sql.length }, scrollIntoView: true });
+    // Focus stays in the panel: there ⌘↵ asks again, in the editor it would run the model's SQL.
     useApp.getState().showSnack("input", t("ask.inserted"));
   };
 

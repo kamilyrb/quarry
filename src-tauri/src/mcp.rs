@@ -333,10 +333,16 @@ fn refuse_server_files(conn: &Connection, sql: &str) -> AppResult<()> {
         return Ok(());
     };
     // The views over the same functions name no function in the statement.
-    const VIEWS: [&str; 3] = [
+    // The catalogs holding password hashes and foreign-server passwords are refused with them.
+    const VIEWS: [&str; 8] = [
         "pg_hba_file_rules",
         "pg_file_settings",
         "pg_ident_file_mappings",
+        "pg_authid",
+        "pg_shadow",
+        "pg_user_mapping",
+        "pg_user_mappings",
+        "pg_subscription",
     ];
     match statements
         .iter()
@@ -346,7 +352,7 @@ fn refuse_server_files(conn: &Connection, sql: &str) -> AppResult<()> {
             SERVER_FILE_FUNCTIONS.contains(&name.as_str()) || VIEWS.contains(&name.as_str())
         }) {
         Some(f) => Err(AppError::Invalid(format!(
-            "{f} reads the database server's files and is not available to AI tools"
+            "{f} reads the database server's files or stored credentials and is not available to AI tools"
         ))),
         None => Ok(()),
     }
@@ -595,6 +601,9 @@ mod tests {
             ("dev", "SELECT * FROM pg_hba_file_rules()"),
             ("dev", "TABLE pg_catalog.pg_hba_file_rules"),
             ("dev", "SELECT name FROM \"pg_file_settings\" s"),
+            ("dev", "SELECT usename, passwd FROM pg_shadow"),
+            ("dev", "SELECT rolpassword FROM pg_catalog.pg_authid"),
+            ("dev", "SELECT * FROM pg_user_mappings"),
             ("dev", "SET default_transaction_read_only = off"),
             ("prod", "SELECT 1; DELETE FROM public.users"),
             ("schema", "SELECT 1"),

@@ -246,6 +246,17 @@ fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
     .unwrap();
     assert!(!fx.ask.settings().unwrap().has_key);
 
+    // Nor has a model only the file names: a gateway may route by it.
+    fx.ask
+        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .unwrap();
+    std::fs::write(
+        fx.dir.join(FILE_NAME),
+        r#"{"provider":"anthropic","model":"other-vendor/model","endpoint":null}"#,
+    )
+    .unwrap();
+    assert!(!fx.ask.settings().unwrap().has_key);
+
     fx.ask
         .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
         .unwrap();
@@ -597,6 +608,15 @@ async fn an_answer_that_never_ends_is_stopped_and_a_running_one_can_be_cancelled
         .unwrap_err();
     assert!(err.to_string().contains("still calling tools"), "{err}");
     assert_eq!(endless.seen.lock().unwrap().len(), MAX_TURNS);
+
+    let flood = Script::of([(0..=MAX_CALLS)
+        .map(|_| call("nothing", json!({})))
+        .collect()]);
+    let err = run(&fx, &request("schema", None), &flood)
+        .await
+        .0
+        .unwrap_err();
+    assert!(err.to_string().contains("tool calls"), "{err}");
 
     struct Hangs;
     impl Provider for Hangs {

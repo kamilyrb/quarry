@@ -26,6 +26,9 @@ impl Anthropic {
         let http = reqwest::Client::builder()
             // The key and the data go to the saved endpoint only, never where it points next.
             .redirect(reqwest::redirect::Policy::none())
+            // Nor through HTTP_PROXY: that hop is neither sealed nor shown, and for a local
+            // gateway it would carry the key in clear.
+            .no_proxy()
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(120))
             .build()
@@ -103,6 +106,9 @@ impl Provider for Anthropic {
         let mut buffer: Vec<u8> = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(failed)? {
             buffer.extend_from_slice(&chunk);
+            if buffer.len() > 8 << 20 {
+                return Err(failed("a stream line is too long"));
+            }
             while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=end).collect();
                 // Server-sent events: only `data:` lines carry anything; each is one JSON event.
@@ -133,6 +139,9 @@ struct Reader {
 impl Reader {
     fn event(&mut self, event: &Value, on_text: &(dyn Fn(&str) + Send + Sync)) -> AppResult<()> {
         let index = event["index"].as_u64().unwrap_or(0) as usize;
+        if index > 256 {
+            return Err(failed("too many blocks in one message"));
+        }
         match event["type"].as_str().unwrap_or_default() {
             "content_block_start" => {
                 self.blocks.resize(index + 1, Value::Null);
