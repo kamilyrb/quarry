@@ -71,7 +71,8 @@ pub struct HistoryEntry {
     pub duration_ms: Option<i64>,
     /// Consecutive identical runs are folded into one entry (e.g. "fetch more").
     pub runs: i64,
-    /// `console`, or `mcp` for queries the MCP server ran (ADR-0034).
+    /// `console`, `mcp` for queries the MCP server ran (ADR-0034), or `ask` for the ones the Ask
+    /// panel's model ran (ADR-0035).
     pub source: String,
 }
 
@@ -170,6 +171,14 @@ impl History {
     pub fn for_mcp(dir: &Path) -> Self {
         Self {
             source: "mcp",
+            ..Self::new(dir)
+        }
+    }
+
+    /// The same file, with every entry marked as run for the Ask panel's model (ADR-0035).
+    pub fn for_ask(dir: &Path) -> Self {
+        Self {
+            source: "ask",
             ..Self::new(dir)
         }
     }

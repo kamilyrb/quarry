@@ -187,10 +187,14 @@ impl WorkspaceStore {
     }
 }
 
-/// Connection ids are keychain accounts: one named like a grant item would have that item sent to
-/// its host as a password (ADR-0034).
+/// Connection ids are keychain accounts: one named like a grant item or the Ask panel's API key
+/// would have that item sent to its host as a password (ADR-0034, ADR-0035).
 fn reserved_id(id: &str) -> AppResult<()> {
-    if id.to_lowercase().starts_with("ai-grant") {
+    let id_lower = id.to_lowercase();
+    if ["ai-grant", "ask-provider"]
+        .iter()
+        .any(|p| id_lower.starts_with(p))
+    {
         return Err(AppError::Invalid(format!(
             "'{id}' cannot be a connection id"
         )));

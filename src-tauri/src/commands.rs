@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tauri::State;
 
+use crate::ask::{Anthropic, Ask, AskEvent, AskRequest, AskSettings, ProviderSettings};
 use crate::audit::{AuditEvent, AuditLog};
 use crate::classifier::{ClassifyError, Statement};
 use crate::db::{
@@ -134,19 +135,7 @@ fn store_ai_grant(
     let Some(password) = secrets.get(&conn.id)? else {
         return revoke_ai_grant(secrets, &conn.id);
     };
-    let secret = match secrets.get(AI_GRANT_SECRET)? {
-        Some(s) => s,
-        None => {
-            // Two v4 UUIDs: 244 random bits from the OS.
-            let s = format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            );
-            secrets.set(AI_GRANT_SECRET, &s)?;
-            s
-        }
-    };
+    let secret = crate::secrets::app_seal_key(secrets)?;
     let ssh = store.inherited_ssh(&conn.group)?;
     secrets.set(
         &ai_grant_key(&conn.id),
@@ -247,7 +236,11 @@ async fn remove_connection(
     on_closed(sessions.close(id).await);
     // No orphaned password. The connection is already gone, so a keychain failure (e.g. a denied prompt)
     // does not undo the deletion; the entry stays under a random id nothing will reuse.
-    for gone in [secrets.delete(id), revoke_ai_grant(secrets, id)] {
+    for gone in [
+        secrets.delete(id),
+        revoke_ai_grant(secrets, id),
+        secrets.delete(&crate::ask::confirmed_account(id)),
+    ] {
         if let Err(e) = gone {
             eprintln!("quarry: could not remove a keychain item of a deleted connection: {e}");
         }
@@ -325,7 +318,7 @@ async fn save_connection(
     Ok((ws, closed))
 }
 
-type Secrets = Box<dyn SecretStore>;
+type Secrets = Arc<dyn SecretStore>;
 
 /// `invalid_password` (28P01) and `invalid_authorization_specification` (28000).
 fn is_auth_failure(e: &AppError) -> bool {
@@ -854,6 +847,48 @@ pub async fn test_connection(
     let ssh = store.inherited_ssh(&connection.group)?;
     let session = Session::connect(&connection, password.as_deref(), ssh.as_deref()).await?;
     Ok(session.info(&connection.id))
+}
+
+/// The Ask panel's provider settings (ADR-0035). The API key is never part of the answer.
+#[tauri::command]
+pub fn get_ask_settings(ask: State<'_, Ask>) -> AppResult<AskSettings> {
+    ask.settings()
+}
+
+/// Saves the provider settings and, in the same call, the API key entered for them. A changed
+/// provider or endpoint is audited first, and the stored key does not follow it.
+#[tauri::command]
+pub fn set_ask_settings(
+    ask: State<'_, Ask>,
+    settings: ProviderSettings,
+    api_key: Option<String>,
+) -> AppResult<AskSettings> {
+    ask.save_settings(settings, api_key)
+}
+
+#[tauri::command]
+pub fn delete_ask_api_key(ask: State<'_, Ask>) -> AppResult<AskSettings> {
+    ask.delete_key()
+}
+
+/// Asks the model about one connection; text and tool calls stream to `on_event`. Nothing in the
+/// answer is run: SQL reaches the database only when the user runs it from the editor.
+#[tauri::command]
+pub async fn ask(
+    ask: State<'_, Ask>,
+    request: AskRequest,
+    on_event: tauri::ipc::Channel<AskEvent>,
+) -> AppResult<()> {
+    ask.ask(&request, Anthropic::new, &|event| {
+        // The panel may be gone; the answer then has no reader.
+        let _ = on_event.send(event);
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn cancel_ask(ask: State<'_, Ask>, id: String) {
+    ask.cancel(&id);
 }
 
 #[cfg(test)]

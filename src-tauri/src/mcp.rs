@@ -2,6 +2,9 @@
 //! app's workspace and keychain but never writes them, and every query goes through the read-only
 //! session layers (ADR-0011), whatever the connection's environment. Nothing may print to stdout:
 //! that is the protocol channel.
+//!
+//! [`Tools`] holds the tools and every rule about them; the in-app Ask panel gives the same ones to
+//! its model (ADR-0035), so a check added here applies to both.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,13 +34,28 @@ const MAX_SEARCH_RESULTS: usize = 50;
 /// A session and the stored connection and grant it was opened for.
 type OpenSession = ((Connection, AiGrant), Arc<Session>);
 
-#[derive(Clone)]
-pub struct QuarryMcp {
-    store: Arc<WorkspaceStore>,
-    history: Arc<History>,
+/// A stored connection whose AI access the keychain confirms, and what connecting to it needs.
+pub(crate) struct Granted {
+    pub conn: Connection,
+    pub grant: AiGrant,
+    password: String,
+    ssh: Option<String>,
+}
+
+/// The read-only tools a model gets, and the rules they follow: the connection's stored access
+/// level, the grant sealed in the keychain, an always read-only session, no server files, and a
+/// history entry per query.
+pub(crate) struct Tools {
+    store: WorkspaceStore,
+    history: History,
     secrets: Arc<dyn SecretStore>,
     /// Open sessions with the connection they were opened for; a changed connection reconnects.
-    sessions: Arc<Mutex<HashMap<String, OpenSession>>>,
+    sessions: Mutex<HashMap<String, OpenSession>>,
+}
+
+#[derive(Clone)]
+pub struct QuarryMcp {
+    tools: Arc<Tools>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -72,10 +90,7 @@ pub struct QueryArgs {
 impl QuarryMcp {
     fn new(store: WorkspaceStore, history: History, secrets: Arc<dyn SecretStore>) -> Self {
         Self {
-            store: Arc::new(store),
-            history: Arc::new(history),
-            secrets,
-            sessions: Arc::default(),
+            tools: Arc::new(Tools::new(store, history, secrets)),
             tool_router: Self::tool_router(),
         }
     }
@@ -84,7 +99,62 @@ impl QuarryMcp {
         description = "PostgreSQL connections Quarry lets you use, with their environment (local, dev, staging, prod) and access level: `schema` allows search_schema and describe_table, `read` also allows run_query."
     )]
     async fn list_connections(&self) -> Result<String, String> {
-        let ws = self.store.load().map_err(text)?;
+        self.tools.list_connections().map_err(text)
+    }
+
+    #[tool(
+        description = "Find tables and views whose schema, name, comment or column names contain the text. Returns at most 50, with their matching columns and estimated row counts."
+    )]
+    async fn search_schema(
+        &self,
+        Parameters(args): Parameters<SearchArgs>,
+    ) -> Result<String, String> {
+        self.tools
+            .search_schema(&args.connection, &args.text)
+            .await
+            .map_err(text)
+    }
+
+    #[tool(
+        description = "Columns (type, nullability, default, comment), constraints, indexes, foreign keys pointing to the table, triggers and a generated DDL of one table or view."
+    )]
+    async fn describe_table(
+        &self,
+        Parameters(args): Parameters<DescribeArgs>,
+    ) -> Result<String, String> {
+        self.tools
+            .describe_table(&args.connection, &args.schema, &args.table)
+            .await
+            .map_err(text)
+    }
+
+    #[tool(
+        description = "Run one read-only SQL statement. The session is always read-only, whatever the environment: writes, DDL, locks, side-effect functions and volatile user-defined functions are refused. Returns columns, rows and whether the result was cut at the limit."
+    )]
+    async fn run_query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, String> {
+        self.tools
+            .run_query(&args.connection, &args.sql, args.limit)
+            .await
+            .map_err(text)
+    }
+}
+
+impl Tools {
+    pub(crate) fn new(
+        store: WorkspaceStore,
+        history: History,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
+        Self {
+            store,
+            history,
+            secrets,
+            sessions: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn list_connections(&self) -> AppResult<String> {
+        let ws = self.store.load()?;
         let list: Vec<Value> = ws
             .connections
             .iter()
@@ -102,67 +172,47 @@ impl QuarryMcp {
         Ok(Value::Array(list).to_string())
     }
 
-    #[tool(
-        description = "Find tables and views whose schema, name, comment or column names contain the text. Returns at most 50, with their matching columns and estimated row counts."
-    )]
-    async fn search_schema(
-        &self,
-        Parameters(args): Parameters<SearchArgs>,
-    ) -> Result<String, String> {
-        let session = self
-            .session(&args.connection, AiAccess::Schema)
-            .await
-            .map_err(text)?;
-        search(&session, &args.text)
-            .await
-            .map(|v| v.to_string())
-            .map_err(text)
+    pub(crate) async fn search_schema(&self, connection: &str, text: &str) -> AppResult<String> {
+        let session = self.session(connection, AiAccess::Schema).await?;
+        Ok(search(&session, text).await?.to_string())
     }
 
-    #[tool(
-        description = "Columns (type, nullability, default, comment), constraints, indexes, foreign keys pointing to the table, triggers and a generated DDL of one table or view."
-    )]
-    async fn describe_table(
+    pub(crate) async fn describe_table(
         &self,
-        Parameters(args): Parameters<DescribeArgs>,
-    ) -> Result<String, String> {
-        let session = self
-            .session(&args.connection, AiAccess::Schema)
-            .await
-            .map_err(text)?;
-        let tree = session.schema_tree().await.map_err(text)?;
+        connection: &str,
+        schema: &str,
+        table: &str,
+    ) -> AppResult<String> {
+        let session = self.session(connection, AiAccess::Schema).await?;
+        let tree = session.schema_tree().await?;
         let relation = tree
             .relations
             .iter()
-            .find(|r| r.schema == args.schema && r.name == args.table)
-            .ok_or_else(|| format!("no table or view {}.{}", args.schema, args.table))?;
+            .find(|r| r.schema == schema && r.name == table)
+            .ok_or_else(|| AppError::Invalid(format!("no table or view {schema}.{table}")))?;
         let details = session
-            .postgres(Capability::Structure)
-            .map_err(text)?
+            .postgres(Capability::Structure)?
             .relation_details(relation.oid)
-            .await
-            .map_err(text)?;
-        serde_json::to_string(&details).map_err(|e| e.to_string())
+            .await?;
+        Ok(serde_json::to_string(&details)?)
     }
 
-    #[tool(
-        description = "Run one read-only SQL statement. The session is always read-only, whatever the environment: writes, DDL, locks, side-effect functions and volatile user-defined functions are refused. Returns columns, rows and whether the result was cut at the limit."
-    )]
-    async fn run_query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, String> {
-        let session = self
-            .session(&args.connection, AiAccess::Read)
-            .await
-            .map_err(text)?;
-        refuse_server_files(session.connection(), &args.sql).map_err(text)?;
-        let limit = args.limit.map_or(DEFAULT_LIMIT, |n| n as usize);
+    pub(crate) async fn run_query(
+        &self,
+        connection: &str,
+        sql: &str,
+        limit: Option<u32>,
+    ) -> AppResult<String> {
+        let session = self.session(connection, AiAccess::Read).await?;
+        refuse_server_files(session.connection(), sql)?;
         let opts = ExecOptions {
-            limit: Some(limit),
+            limit: Some(limit.map_or(DEFAULT_LIMIT, |n| n as usize)),
             ..Default::default()
         };
-        let result = session.execute_with(&args.sql, opts).await;
+        let result = session.execute_with(sql, opts).await;
         self.history
-            .record_quietly(session.connection(), &args.sql, &result);
-        let r = result.map_err(text)?;
+            .record_quietly(session.connection(), sql, &result);
+        let r = result?;
         Ok(json!({
             "columns": r.columns.iter().map(|c| json!({"name": c.name, "type": c.type_name})).collect::<Vec<_>>(),
             "rows": r.rows,
@@ -171,11 +221,18 @@ impl QuarryMcp {
         })
         .to_string())
     }
-}
 
-impl QuarryMcp {
-    /// The connection's session, if its stored access level allows `needed`. Always read-only.
-    async fn session(&self, id: &str, needed: AiAccess) -> AppResult<Arc<Session>> {
+    /// Stops the statement a tool is running on the connection, if any.
+    pub(crate) async fn cancel(&self, id: &str) {
+        let open = self.sessions.lock().await.get(id).map(|(_, s)| s.clone());
+        if let Some(session) = open {
+            let _ = session.cancel().await;
+        }
+    }
+
+    /// The stored connection, if its access level allows `needed` and the keychain confirms the
+    /// app granted it as it is now. Connects to nothing.
+    pub(crate) fn granted(&self, id: &str, needed: AiAccess) -> AppResult<Granted> {
         // Read again on every call: a level lowered in the app applies at once.
         let conn = self.store.connection(id)?;
         if conn.ai_access < needed {
@@ -194,7 +251,7 @@ impl QuarryMcp {
         let grant = conn.ai_grant(ssh.as_deref());
         let refused = || {
             AppError::Invalid(format!(
-                "'{}' is not granted to Claude Code as it is now; open its settings in Quarry and save it (with its password)",
+                "'{}' is not granted AI access as it is now; open its settings in Quarry and save it (with its password)",
                 conn.name
             ))
         };
@@ -207,13 +264,29 @@ impl QuarryMcp {
         if !grant.is_sealed_by(&sealed, &secret, id, &password) {
             return Err(refused());
         }
+        Ok(Granted {
+            conn,
+            grant,
+            password,
+            ssh,
+        })
+    }
+
+    /// The connection's session, if [`Self::granted`] allows `needed`. Always read-only.
+    async fn session(&self, id: &str, needed: AiAccess) -> AppResult<Arc<Session>> {
+        let Granted {
+            conn,
+            grant,
+            password,
+            ssh,
+        } = self.granted(id, needed)?;
         let key = (conn.clone(), grant);
         if let Some((opened_for, s)) = self.sessions.lock().await.get(id)
             && *opened_for == key
         {
             return Ok(s.clone());
         }
-        // Read-only even for local and dev connections: the MCP server never writes (ADR-0034).
+        // Read-only even for local and dev connections: a model never writes (ADR-0034).
         let read_only = Connection {
             read_only: true,
             ..conn
@@ -273,7 +346,7 @@ fn refuse_server_files(conn: &Connection, sql: &str) -> AppResult<()> {
             SERVER_FILE_FUNCTIONS.contains(&name.as_str()) || VIEWS.contains(&name.as_str())
         }) {
         Some(f) => Err(AppError::Invalid(format!(
-            "{f} reads the database server's files and is not available to Claude Code"
+            "{f} reads the database server's files and is not available to AI tools"
         ))),
         None => Ok(()),
     }

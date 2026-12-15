@@ -125,14 +125,36 @@ impl AiGrant {
         connection_id: &str,
         password: &str,
     ) -> bool {
-        let expected = self.seal(key, connection_id, password);
-        expected.len() == sealed.len()
-            && expected
-                .bytes()
-                .zip(sealed.bytes())
-                .fold(0, |diff, (a, b)| diff | (a ^ b))
-                == 0
+        same_seal(&self.seal(key, connection_id, password), sealed)
     }
+}
+
+/// Compares two seals without an early exit.
+pub fn same_seal(expected: &str, sealed: &str) -> bool {
+    expected.len() == sealed.len()
+        && expected
+            .bytes()
+            .zip(sealed.bytes())
+            .fold(0, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
+/// A keychain item only the app can make (see [`AiGrant::seal`]): an HMAC of `fields`, keyed with
+/// the app's random `key`. Each field is length-prefixed, so two lists never seal alike.
+pub fn seal_fields(key: &str, label: &str, fields: &[&str]) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes())
+        .expect("HMAC takes a key of any length");
+    mac.update(label.as_bytes());
+    for field in fields {
+        mac.update(format!("\n{}\n", field.len()).as_bytes());
+        mac.update(field.as_bytes());
+    }
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Ordered: each level allows everything the one before it does.

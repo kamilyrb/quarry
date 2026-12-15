@@ -42,6 +42,17 @@ pub enum AuditEvent {
         from: AiAccess,
         to: AiAccess,
     },
+    /// The provider the Ask panel sends this connection's schema and rows to was set or changed
+    /// (ADR-0035); one entry per connection with AI access. `from` is `None` when no provider was
+    /// set up by the app before.
+    AiProvider {
+        from: Option<String>,
+        to: String,
+    },
+    /// The first use of a provider on a protected connection was confirmed with its name.
+    AiProviderConfirmed {
+        provider: String,
+    },
 }
 
 #[derive(Serialize)]

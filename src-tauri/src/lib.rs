@@ -1,3 +1,4 @@
+mod ask;
 mod audit;
 mod classifier;
 mod commands;
@@ -25,11 +26,13 @@ pub fn run() {
             app.manage(workspace::WorkspaceStore::new(&dir));
             app.manage(<driver::Sessions>::default());
             let data = app.path().app_data_dir()?;
-            app.manage(std::sync::Arc::new(audit::AuditLog::new(&data)));
+            let audit = std::sync::Arc::new(audit::AuditLog::new(&data));
+            app.manage(audit.clone());
             app.manage(history::History::new(&data));
-            app.manage::<Box<dyn secrets::SecretStore>>(Box::new(secrets::CachedSecrets::new(
-                secrets::Keychain,
-            )));
+            let secrets: std::sync::Arc<dyn secrets::SecretStore> =
+                std::sync::Arc::new(secrets::CachedSecrets::new(secrets::Keychain));
+            app.manage(secrets.clone());
+            app.manage(ask::Ask::new(&dir, &data, secrets, audit));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -69,6 +72,11 @@ pub fn run() {
             commands::fetch_page,
             commands::export_query,
             commands::choose_certificate,
+            commands::get_ask_settings,
+            commands::set_ask_settings,
+            commands::delete_ask_api_key,
+            commands::ask,
+            commands::cancel_ask,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

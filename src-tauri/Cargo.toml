@@ -37,6 +37,8 @@ rmcp = { version = "3.9.0", features = ["server", "transport-io", "macros"] }
 dirs = "7"
 hmac = "0.13"
 sha2 = "0.11"
+# Already in the tree through Tauri; here for the Ask panel's provider requests (ADR-0035).
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 
 [profile.release]
 codegen-units = 1
@@ -46,4 +48,4 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["time"] }
+tokio = { version = "1.54.1", features = ["time", "net"] }

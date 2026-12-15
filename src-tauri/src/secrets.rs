@@ -13,6 +13,22 @@ pub trait SecretStore: Send + Sync {
     fn forget(&self, _connection_id: &str) {}
 }
 
+/// The random key the app seals its keychain items with (ADR-0034), made on first use.
+pub fn app_seal_key(secrets: &dyn SecretStore) -> AppResult<String> {
+    use crate::domain::AI_GRANT_SECRET;
+    if let Some(s) = secrets.get(AI_GRANT_SECRET)? {
+        return Ok(s);
+    }
+    // Two v4 UUIDs: 244 random bits from the OS.
+    let s = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    secrets.set(AI_GRANT_SECRET, &s)?;
+    Ok(s)
+}
+
 pub struct Keychain;
 
 fn entry(connection_id: &str) -> AppResult<keyring::Entry> {

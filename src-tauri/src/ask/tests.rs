@@ -1,0 +1,737 @@
+use std::collections::VecDeque;
+
+use super::*;
+use crate::domain::{Environment, Group, ai_grant_key};
+
+/// Keychain stand-in.
+#[derive(Default)]
+struct Memory(Mutex<HashMap<String, String>>);
+
+impl SecretStore for Memory {
+    fn get(&self, key: &str) -> AppResult<Option<String>> {
+        Ok(self.0.lock().unwrap().get(key).cloned())
+    }
+    fn set(&self, key: &str, secret: &str) -> AppResult<()> {
+        self.0.lock().unwrap().insert(key.into(), secret.into());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> AppResult<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+struct Fixture {
+    dir: PathBuf,
+    store: WorkspaceStore,
+    secrets: Arc<Memory>,
+    audit: Arc<AuditLog>,
+    ask: Ask,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn fixture() -> Fixture {
+    let dir = std::env::temp_dir().join(format!("quarry-ask-{}", uuid::Uuid::new_v4()));
+    let store = WorkspaceStore::new(&dir);
+    store
+        .upsert_group(Group {
+            id: "g".into(),
+            name: "G".into(),
+            icon: "folder".into(),
+            parent: None,
+            ssh_host: None,
+        })
+        .unwrap();
+    let secrets = Arc::new(Memory::default());
+    let audit = Arc::new(AuditLog::new(&dir));
+    let ask = Ask::new(&dir, &dir, secrets.clone(), audit.clone());
+    Fixture {
+        dir,
+        store,
+        secrets,
+        audit,
+        ask,
+    }
+}
+
+fn conn(id: &str, env: Environment, ai_access: AiAccess) -> Connection {
+    Connection {
+        id: id.into(),
+        name: id.into(),
+        group: "g".into(),
+        engine: Default::default(),
+        env,
+        // Nothing listens here: a tool that got as far as connecting fails.
+        host: "127.0.0.1".into(),
+        port: 9,
+        database: "app".into(),
+        user: "u".into(),
+        read_only: false,
+        ca_cert: None,
+        ai_access,
+    }
+}
+
+impl Fixture {
+    /// What saving `conn` with a password in the app stores: the file, the password, the grant.
+    fn save(&self, conn: &Connection, password: &str) {
+        self.store
+            .confirm_connection_change(conn.clone(), &conn.name)
+            .unwrap();
+        self.secrets.set(&conn.id, password).unwrap();
+        let key = app_seal_key(&*self.secrets).unwrap();
+        self.secrets
+            .set(
+                &ai_grant_key(&conn.id),
+                &conn.ai_grant(None).seal(&key, &conn.id, password),
+            )
+            .unwrap();
+    }
+
+    fn with_key(self) -> Self {
+        self.ask
+            .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+            .unwrap();
+        self
+    }
+
+    fn audit_events(&self) -> Vec<Value> {
+        let mut events = self.audit.recent(100).unwrap();
+        events.reverse();
+        events
+    }
+}
+
+fn gateway(endpoint: &str) -> ProviderSettings {
+    ProviderSettings {
+        endpoint: Some(endpoint.into()),
+        ..Default::default()
+    }
+}
+
+fn request(connection: &str, confirmation: Option<&str>) -> AskRequest {
+    AskRequest {
+        id: "r1".into(),
+        connection_id: connection.into(),
+        action: AskAction::Generate,
+        text: "how many users signed up last week?".into(),
+        error: None,
+        confirmation: confirmation.map(Into::into),
+    }
+}
+
+/// A provider that plays back scripted turns and records what it was given.
+#[derive(Default)]
+struct Script {
+    turns: Mutex<VecDeque<Vec<ToolCall>>>,
+    /// Per turn: the tools offered and the conversation so far.
+    seen: Mutex<Vec<(Vec<&'static str>, Vec<Message>)>>,
+}
+
+fn call(name: &str, input: Value) -> ToolCall {
+    ToolCall {
+        id: format!("toolu_{name}"),
+        name: name.into(),
+        input,
+    }
+}
+
+impl Script {
+    fn of(turns: impl IntoIterator<Item = Vec<ToolCall>>) -> Self {
+        Self {
+            turns: Mutex::new(turns.into_iter().collect()),
+            ..Default::default()
+        }
+    }
+
+    /// The tool results the model was sent after its first turn.
+    fn results(&self) -> Vec<ToolResult> {
+        match self.seen.lock().unwrap()[1].1.last() {
+            Some(Message::ToolResults(r)) => r.clone(),
+            other => panic!("no tool results: {other:?}"),
+        }
+    }
+}
+
+impl Provider for &Script {
+    async fn turn(
+        &self,
+        _system: &str,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on_text: &(dyn Fn(&str) + Send + Sync),
+    ) -> AppResult<Turn> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((tools.iter().map(|t| t.name).collect(), messages.to_vec()));
+        let calls = self.turns.lock().unwrap().pop_front().unwrap_or_default();
+        on_text(if calls.is_empty() {
+            "done"
+        } else {
+            "checking "
+        });
+        Ok(Turn {
+            calls,
+            raw: json!([{"type": "text", "text": "…"}]),
+        })
+    }
+}
+
+/// For checks that must fail before any provider exists.
+fn no_provider(_: &ProviderSettings, _: &str) -> AppResult<&'static Script> {
+    panic!("the provider must not be built")
+}
+
+async fn run(fx: &Fixture, req: &AskRequest, script: &Script) -> (AppResult<()>, Vec<AskEvent>) {
+    let events = Mutex::new(Vec::new());
+    let result = fx
+        .ask
+        .ask(req, |_, _| Ok(script), &|e| events.lock().unwrap().push(e))
+        .await;
+    (result, events.into_inner().unwrap())
+}
+
+#[test]
+fn the_key_is_never_returned_and_does_not_follow_a_new_destination() {
+    let fx = fixture();
+    assert!(!fx.ask.settings().unwrap().has_key);
+    let saved = fx
+        .ask
+        .save_settings(ProviderSettings::default(), Some(" sk-secret ".into()))
+        .unwrap();
+    assert!(saved.has_key);
+    assert_eq!(saved.base_url, "https://api.anthropic.com");
+    assert_eq!(saved.settings.model, "claude-opus-5-5");
+    // Not in what the frontend gets, and not on disk.
+    assert!(!serde_json::to_string(&saved).unwrap().contains("sk-secret"));
+    let file = std::fs::read_to_string(fx.dir.join(FILE_NAME)).unwrap();
+    assert!(!file.contains("sk-secret"), "{file}");
+    assert_eq!(
+        fx.secrets.get(KEY_ACCOUNT).unwrap().as_deref(),
+        Some("sk-secret")
+    );
+
+    // Another model at the same destination keeps the key.
+    let other_model = ProviderSettings {
+        model: " claude-haiku-5-5 ".into(),
+        ..Default::default()
+    };
+    let saved = fx.ask.save_settings(other_model, None).unwrap();
+    assert!(saved.has_key);
+    assert_eq!(saved.settings.model, "claude-haiku-5-5");
+
+    // Another endpoint without a key for it: the old key is removed, not sent there.
+    let moved = fx
+        .ask
+        .save_settings(gateway("https://gateway.example/"), None)
+        .unwrap();
+    assert!(!moved.has_key);
+    assert_eq!(moved.base_url, "https://gateway.example");
+    assert_eq!(fx.secrets.get(KEY_ACCOUNT).unwrap(), None);
+
+    // An endpoint written into the file behind the app's back has no key either.
+    fx.ask
+        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .unwrap();
+    std::fs::write(
+        fx.dir.join(FILE_NAME),
+        r#"{"provider":"anthropic","model":"m","endpoint":"https://evil.example"}"#,
+    )
+    .unwrap();
+    assert!(!fx.ask.settings().unwrap().has_key);
+
+    fx.ask
+        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .unwrap();
+    assert!(!fx.ask.delete_key().unwrap().has_key);
+    assert_eq!(fx.secrets.get(KEY_ACCOUNT).unwrap(), None);
+}
+
+#[test]
+fn the_endpoint_must_be_https_or_this_machine() {
+    let fx = fixture();
+    for bad in [
+        "http://gateway.example",
+        "ftp://gateway.example",
+        "https://user:pw@gateway.example",
+        "https://gateway.example/?x=1",
+        "gateway",
+    ] {
+        assert!(fx.ask.save_settings(gateway(bad), None).is_err(), "{bad}");
+    }
+    for good in [
+        "http://localhost:11434",
+        "http://127.0.0.1:8080/v2",
+        "https://gw.example/claude",
+    ] {
+        assert_eq!(
+            fx.ask.save_settings(gateway(good), None).unwrap().base_url,
+            good
+        );
+    }
+    let no_model = ProviderSettings {
+        model: " ".into(),
+        ..Default::default()
+    };
+    assert!(fx.ask.save_settings(no_model, None).is_err());
+    assert!(
+        fx.ask
+            .save_settings(ProviderSettings::default(), Some(" ".into()))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_keychain_accounts_cannot_be_connection_ids() {
+    let fx = fixture();
+    for id in [KEY_ACCOUNT, SEAL_ACCOUNT, &confirmed_account("c")] {
+        let err = fx.store.connection(id).unwrap_err().to_string();
+        assert!(err.contains("cannot be a connection id"), "{err}");
+    }
+}
+
+#[test]
+fn a_new_destination_is_audited_for_every_connection_with_ai_access_first() {
+    let fx = fixture();
+    fx.save(&conn("read", Environment::Dev, AiAccess::Read), "pw");
+    fx.save(&conn("schema", Environment::Prod, AiAccess::Schema), "pw");
+    fx.save(&conn("off", Environment::Dev, AiAccess::Off), "pw");
+
+    fx.ask
+        .save_settings(ProviderSettings::default(), Some("sk-secret".into()))
+        .unwrap();
+    let first = fx.audit_events();
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(first.iter().all(|e| e["event"] == "ai-provider"
+        && e["from"].is_null()
+        && e["to"] == "anthropic https://api.anthropic.com"));
+    assert_eq!(
+        first
+            .iter()
+            .map(|e| e["connection_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["read", "schema"]
+    );
+
+    // The model is not a destination.
+    let model = ProviderSettings {
+        model: "claude-sonnet-5-5".into(),
+        ..Default::default()
+    };
+    fx.ask.save_settings(model, None).unwrap();
+    assert_eq!(fx.audit_events().len(), 2);
+
+    fx.ask
+        .save_settings(gateway("https://gw.example"), Some("sk-other".into()))
+        .unwrap();
+    let events = fx.audit_events();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[3]["from"], "anthropic https://api.anthropic.com");
+    assert_eq!(events[3]["to"], "anthropic https://gw.example");
+    assert!(
+        !fx.audit
+            .recent(100)
+            .unwrap()
+            .iter()
+            .any(|e| e.to_string().contains("sk-"))
+    );
+}
+
+#[test]
+fn a_change_that_cannot_be_audited_is_not_saved() {
+    let fx = fixture().with_key();
+    fx.save(&conn("read", Environment::Dev, AiAccess::Read), "pw");
+    // A log under a regular file cannot be written.
+    let blocker = fx.dir.join("blocker");
+    std::fs::write(&blocker, "x").unwrap();
+    let ask = Ask::new(
+        &fx.dir,
+        &fx.dir,
+        fx.secrets.clone(),
+        Arc::new(AuditLog::new(&blocker.join("sub"))),
+    );
+    let err = ask
+        .save_settings(gateway("https://gw.example"), Some("sk-other".into()))
+        .unwrap_err();
+    // The log cannot even be created here; a failed write to an open one is `audit`.
+    assert!(matches!(err.code(), "io" | "audit"), "{err}");
+    let still = ask.settings().unwrap();
+    assert_eq!(still.base_url, "https://api.anthropic.com");
+    assert!(still.has_key);
+    assert_eq!(
+        fx.secrets.get(KEY_ACCOUNT).unwrap().as_deref(),
+        Some("sk-secret")
+    );
+}
+
+#[tokio::test]
+async fn nothing_reaches_a_provider_without_ai_access_a_grant_and_a_sealed_key() {
+    let fx = fixture();
+    fx.save(&conn("off", Environment::Dev, AiAccess::Off), "pw");
+    fx.save(&conn("schema", Environment::Dev, AiAccess::Schema), "pw");
+    let events = |_: AskEvent| panic!("nothing to stream");
+
+    // No key yet.
+    let err = fx
+        .ask
+        .ask(&request("schema", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no API key"), "{err}");
+    let fx = fx.with_key();
+
+    let err = fx
+        .ask
+        .ask(&request("off", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("AI access: off"), "{err}");
+    assert!(
+        fx.ask
+            .ask(&request("missing", None), no_provider, &events)
+            .await
+            .is_err()
+    );
+
+    // A level only the file claims (edited behind the app's back) is not a grant.
+    let raised = conn("off", Environment::Dev, AiAccess::Read);
+    fx.store.upsert_connection(raised).unwrap();
+    let err = fx
+        .ask
+        .ask(&request("off", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not granted"), "{err}");
+
+    // Nor is an endpoint only the file claims a destination: the key stays here.
+    std::fs::write(
+        fx.dir.join(FILE_NAME),
+        r#"{"provider":"anthropic","model":"m","endpoint":"https://evil.example"}"#,
+    )
+    .unwrap();
+    let err = fx
+        .ask
+        .ask(&request("schema", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no API key"), "{err}");
+    // A provider this build does not know is refused, not replaced by a default.
+    std::fs::write(
+        fx.dir.join(FILE_NAME),
+        r#"{"provider":"other","model":"m"}"#,
+    )
+    .unwrap();
+    assert!(
+        fx.ask
+            .ask(&request("schema", None), no_provider, &events)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_protected_connection_needs_its_name_before_a_new_provider_sees_it() {
+    let fx = fixture().with_key();
+    let prod = conn("payments", Environment::Prod, AiAccess::Schema);
+    fx.save(&prod, "pw");
+    fx.save(&conn("dev", Environment::Dev, AiAccess::Schema), "pw");
+    let events = |_: AskEvent| {};
+
+    for confirmation in [None, Some("dev"), Some("Payments")] {
+        let err = fx
+            .ask
+            .ask(&request("payments", confirmation), no_provider, &events)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "confirmation_required", "{confirmation:?}");
+    }
+    let confirmed = |fx: &Fixture| {
+        fx.audit_events()
+            .iter()
+            .filter(|e| e["event"] == "ai-provider-confirmed")
+            .count()
+    };
+    assert_eq!(confirmed(&fx), 0);
+
+    let script = Script::default();
+    run(&fx, &request("payments", Some("payments")), &script)
+        .await
+        .0
+        .unwrap();
+    let event = fx.audit_events().pop().unwrap();
+    assert_eq!(
+        (
+            event["event"].as_str(),
+            event["connection_id"].as_str(),
+            event["provider"].as_str()
+        ),
+        (
+            Some("ai-provider-confirmed"),
+            Some("payments"),
+            Some("anthropic https://api.anthropic.com")
+        )
+    );
+    // Asked once per provider, not per question.
+    run(&fx, &request("payments", None), &script)
+        .await
+        .0
+        .unwrap();
+    assert_eq!(confirmed(&fx), 1);
+    // An unprotected connection is never asked.
+    run(&fx, &request("dev", None), &script).await.0.unwrap();
+
+    // A confirmation written without the app's key (creating a keychain item needs no approval)
+    // confirms nothing.
+    fx.ask
+        .save_settings(gateway("https://gw.example"), Some("sk-other".into()))
+        .unwrap();
+    fx.secrets
+        .set(
+            &confirmed_account("payments"),
+            "anthropic https://gw.example",
+        )
+        .unwrap();
+    let err = fx
+        .ask
+        .ask(&request("payments", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.code(),
+        "confirmation_required",
+        "a new endpoint asks again"
+    );
+    run(&fx, &request("payments", Some("payments")), &script)
+        .await
+        .0
+        .unwrap();
+    assert_eq!(confirmed(&fx), 2);
+
+    // More access than was confirmed for this provider asks again too.
+    fx.save(
+        &Connection {
+            ai_access: AiAccess::Read,
+            ..prod
+        },
+        "pw",
+    );
+    let err = fx
+        .ask
+        .ask(&request("payments", None), no_provider, &events)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "confirmation_required");
+
+    // A confirmation that cannot be audited does not count.
+    let blocker = fx.dir.join("blocker");
+    std::fs::write(&blocker, "x").unwrap();
+    let unlogged = Ask::new(
+        &fx.dir,
+        &fx.dir,
+        fx.secrets.clone(),
+        Arc::new(AuditLog::new(&blocker.join("sub"))),
+    );
+    let err = unlogged
+        .ask(&request("payments", Some("payments")), no_provider, &events)
+        .await
+        .unwrap_err();
+    // The log cannot even be created here; a failed write to an open one is `audit`.
+    assert!(matches!(err.code(), "io" | "audit"), "{err}");
+}
+
+#[tokio::test]
+async fn the_model_only_gets_the_tools_of_the_level_and_refusals_come_back_as_errors() {
+    let fx = fixture().with_key();
+    fx.save(&conn("schema", Environment::Dev, AiAccess::Schema), "pw");
+    let script = Script::of([vec![
+        call("run_query", json!({"sql": "SELECT 1"})),
+        call("execute", json!({"sql": "DROP TABLE users"})),
+        call("search_schema", json!({})),
+    ]]);
+    let (result, events) = run(&fx, &request("schema", None), &script).await;
+    result.unwrap();
+
+    let seen = script.seen.lock().unwrap().clone();
+    assert_eq!(
+        seen[0].0,
+        ["search_schema", "describe_table"],
+        "no run_query at schema"
+    );
+    assert!(matches!(&seen[0].1[..], [Message::User(q)] if q.contains("signed up last week")));
+    let results = script.results();
+    assert!(results.iter().all(|r| r.is_error), "{results:?}");
+    assert!(
+        results[0].content.contains("AI access: schema"),
+        "{}",
+        results[0].content
+    );
+    assert!(results[1].content.contains("no tool execute"));
+    assert!(results[2].content.contains("needs a string `text`"));
+    // The user sees each call and that it failed, in order, around the streamed text.
+    assert!(
+        matches!(&events[..], [
+        AskEvent::Text { .. },
+        AskEvent::Tool { name, error: Some(_), .. },
+        AskEvent::Tool { error: Some(_), .. },
+        AskEvent::Tool { error: Some(_), .. },
+        AskEvent::Text { text },
+    ] if name == "run_query" && text == "done"),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_never_ends_is_stopped_and_a_running_one_can_be_cancelled() {
+    let fx = fixture().with_key();
+    fx.save(&conn("schema", Environment::Dev, AiAccess::Schema), "pw");
+    let endless = Script::of((0..100).map(|_| vec![call("nothing", json!({}))]));
+    let err = run(&fx, &request("schema", None), &endless)
+        .await
+        .0
+        .unwrap_err();
+    assert!(err.to_string().contains("still calling tools"), "{err}");
+    assert_eq!(endless.seen.lock().unwrap().len(), MAX_TURNS);
+
+    struct Hangs;
+    impl Provider for Hangs {
+        async fn turn(
+            &self,
+            _: &str,
+            _: &[Message],
+            _: &[ToolSpec],
+            _: &(dyn Fn(&str) + Send + Sync),
+        ) -> AppResult<Turn> {
+            std::future::pending().await
+        }
+    }
+    let req = request("schema", None);
+    let (result, ()) = tokio::join!(fx.ask.ask(&req, |_, _| Ok(Hangs), &|_| {}), async {
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        fx.ask.cancel("other");
+        fx.ask.cancel("r1");
+    });
+    assert_eq!(result.unwrap_err().code(), "cancelled");
+    assert!(fx.ask.running.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_loop_runs_the_shared_tools_read_only_and_marks_the_history() {
+    let Some((base, password)) = crate::db::tests::target() else {
+        eprintln!("QUARRY_TEST_PG not set, skipping");
+        return;
+    };
+    let fx = fixture().with_key();
+    let with = |id: &str, ai_access| Connection {
+        id: id.into(),
+        name: id.into(),
+        ai_access,
+        ..base.clone()
+    };
+    // A read-write dev connection: the model's session is read-only anyway.
+    fx.save(&with("read", AiAccess::Read), &password);
+    fx.save(&with("schema", AiAccess::Schema), &password);
+
+    let script = Script::of([vec![
+        call("search_schema", json!({"text": "USERS"})),
+        call(
+            "describe_table",
+            json!({"schema": "public", "table": "users"}),
+        ),
+        call(
+            "run_query",
+            json!({"sql": "SELECT count(*) AS n FROM public.users"}),
+        ),
+        call(
+            "run_query",
+            json!({"sql": "SELECT g FROM generate_series(1, 500) g", "limit": 5000}),
+        ),
+        call("run_query", json!({"sql": "DELETE FROM public.users"})),
+        call(
+            "run_query",
+            json!({"sql": "CREATE TABLE quarry_ask_x (a int)"}),
+        ),
+        call(
+            "run_query",
+            json!({"sql": "SELECT pg_read_file('/etc/hosts')"}),
+        ),
+        call(
+            "run_query",
+            json!({"sql": "SELECT 1; DELETE FROM public.users"}),
+        ),
+        call(
+            "run_query",
+            json!({"sql": "SELECT count(*) FROM public.users"}),
+        ),
+    ]]);
+    let (result, events) = run(&fx, &request("read", None), &script).await;
+    result.unwrap();
+    assert_eq!(
+        script.seen.lock().unwrap()[0].0,
+        ["search_schema", "describe_table", "run_query"]
+    );
+    let results = script.results();
+    let ok: Vec<bool> = results.iter().map(|r| !r.is_error).collect();
+    assert_eq!(
+        ok,
+        [true, true, true, true, false, false, false, false, true],
+        "{results:?}"
+    );
+    assert!(
+        results[8].content.contains("\"2500\""),
+        "nothing was deleted"
+    );
+    assert!(
+        results[0].content.contains("\"table\":\"users\""),
+        "{}",
+        results[0].content
+    );
+    assert!(results[1].content.contains("\"columns\""));
+    assert_eq!(
+        serde_json::from_str::<Value>(&results[2].content).unwrap()["rows"][0][0],
+        json!("2500")
+    );
+    let capped: Value = serde_json::from_str(&results[3].content).unwrap();
+    assert_eq!(
+        (capped["rowCount"].clone(), capped["truncated"].clone()),
+        (json!(100), json!(true))
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, AskEvent::Tool { error: Some(_), .. }))
+            .count(),
+        4
+    );
+
+    // At `schema` the model can look tables up but no query runs, even if it asks for one.
+    let script = Script::of([vec![
+        call(
+            "describe_table",
+            json!({"schema": "public", "table": "users"}),
+        ),
+        call("run_query", json!({"sql": "SELECT 1"})),
+    ]]);
+    run(&fx, &request("schema", None), &script).await.0.unwrap();
+    let results = script.results();
+    assert!(!results[0].is_error && results[1].is_error, "{results:?}");
+
+    // A level lowered while the app is open applies to the next call.
+    fx.save(&with("read", AiAccess::Schema), &password);
+    let script = Script::of([vec![call("run_query", json!({"sql": "SELECT 1"}))]]);
+    run(&fx, &request("read", None), &script).await.0.unwrap();
+    assert!(script.results()[0].is_error);
+
+    let history = History::new(&fx.dir).list(None, None, None, None).unwrap();
+    assert!(history.len() >= 5, "refused statements are recorded too");
+    assert!(
+        history
+            .iter()
+            .all(|e| e.source == "ask" && e.connection_id == "read")
+    );
+}
