@@ -11,7 +11,7 @@ use crate::db::{
     ApplyResult, ColumnInfo, EditBatch, EditTarget, Estimate, ExecOptions, ExportFormat,
     ExportSummary, Health, QueryResult, RelationDetails, SchemaGraph, SchemaTree, SessionInfo,
 };
-use crate::domain::{Connection, Engine, Group, Workspace};
+use crate::domain::{AiAccess, Connection, Engine, Group, Workspace, ai_grant_key};
 use crate::driver::{self, Capability, Driver, EngineInfo, Session, Sessions};
 use crate::error::{AppError, AppResult};
 use crate::history::{History, HistoryEntry, SavedQuery, SavedQueryInput};
@@ -41,6 +41,7 @@ pub async fn upsert_connection(
     password: Option<String>,
 ) -> AppResult<Workspace> {
     let saved = connection.clone();
+    record_ai_access(&store, &audit, &connection, None)?;
     let (ws, closed) =
         save_connection(&store, &**secrets, &sessions, connection, None, password).await?;
     record_end_of_unlock(&audit, closed);
@@ -63,6 +64,7 @@ pub async fn confirm_connection_change(
     password: Option<String>,
 ) -> AppResult<Workspace> {
     let saved = connection.clone();
+    record_ai_access(&store, &audit, &connection, Some(&confirmation))?;
     let (ws, closed) = save_connection(
         &store,
         &**secrets,
@@ -75,6 +77,56 @@ pub async fn confirm_connection_change(
     record_end_of_unlock(&audit, closed);
     remask_history(&history, &saved);
     Ok(ws)
+}
+
+/// A change of AI access is recorded before it is saved, and refused if it cannot be (ADR-0034); a
+/// save the typed name would refuse is not recorded.
+fn record_ai_access(
+    store: &WorkspaceStore,
+    audit: &AuditLog,
+    next: &Connection,
+    confirmation: Option<&str>,
+) -> AppResult<()> {
+    let (from, raised, refused) = match store.connection(&next.id) {
+        Ok(p) => (
+            p.ai_access,
+            p.ai_exposure_raised(next),
+            p.needs_confirmation_to_change_to(next) && confirmation != Some(p.name.as_str()),
+        ),
+        Err(_) => (
+            AiAccess::Off,
+            false,
+            next.creation_needs_confirmation() && confirmation != Some(next.name.as_str()),
+        ),
+    };
+    if (from == next.ai_access && !raised) || refused {
+        return Ok(());
+    }
+    audit.record(
+        next,
+        AuditEvent::AiAccess {
+            from,
+            to: next.ai_access,
+        },
+    )
+}
+
+/// The MCP server only uses a connection whose file still matches this keychain item (ADR-0034).
+/// Written on every save, so a changed target or bastion needs the app; removed when access is off.
+fn store_ai_grant(
+    store: &WorkspaceStore,
+    secrets: &dyn SecretStore,
+    conn: &Connection,
+) -> AppResult<()> {
+    let key = ai_grant_key(&conn.id);
+    if conn.ai_access == AiAccess::Off {
+        return secrets.delete(&key);
+    }
+    let ssh = store.inherited_ssh(&conn.group)?;
+    secrets.set(
+        &key,
+        &serde_json::to_string(&conn.ai_grant(ssh.as_deref()))?,
+    )
 }
 
 /// A connection relabelled staging or production must not leave clear text in the history.
@@ -122,8 +174,10 @@ async fn remove_connection(
     on_closed(sessions.close(id).await);
     // No orphaned password. The connection is already gone, so a keychain failure (e.g. a denied prompt)
     // does not undo the deletion; the entry stays under a random id nothing will reuse.
-    if let Err(e) = secrets.delete(id) {
-        eprintln!("quarry: could not remove the password of a deleted connection: {e}");
+    for key in [id.to_string(), ai_grant_key(id)] {
+        if let Err(e) = secrets.delete(&key) {
+            eprintln!("quarry: could not remove a keychain item of a deleted connection: {e}");
+        }
     }
     Ok(ws)
 }
@@ -159,10 +213,14 @@ async fn save_connection(
         previous.is_some_and(|p| !p.same_target(&connection) || p.ca_cert != connection.ca_cert);
     // Close first: no statement may run on the old session once the new settings are saved.
     let closed = sessions.close(&id).await;
+    let saved = connection.clone();
     let ws = match confirmation {
         None => store.upsert_connection(connection)?,
         Some(c) => store.confirm_connection_change(connection, c)?,
     };
+    // Right after the file, before the password: a failed password write must not leave a grant
+    // for settings that are no longer saved (ADR-0034).
+    store_ai_grant(store, secrets, &saved)?;
     match password {
         Some(p) => {
             if let Err(e) = secrets.set(&id, &p) {
@@ -759,6 +817,7 @@ mod tests {
             user: "u".into(),
             read_only: false,
             ca_cert: None,
+            ai_access: Default::default(),
         };
         (store, dir, prod)
     }
@@ -1010,6 +1069,48 @@ mod tests {
         .await;
         assert!(matches!(err, Err(AppError::ConfirmationRequired(_))));
         assert_eq!(secrets.get("p").unwrap().as_deref(), Some("pw-a"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn saving_writes_the_ai_grant_and_off_or_deleting_removes_it() {
+        let (store, dir, prod) = setup();
+        let secrets = MemorySecrets::default();
+        let sessions = Sessions::default();
+        let granted = Connection {
+            ai_access: AiAccess::Read,
+            ..prod
+        };
+        save_connection(
+            &store,
+            &secrets,
+            &sessions,
+            granted.clone(),
+            Some("payments"),
+            None,
+        )
+        .await
+        .unwrap();
+        store_ai_grant(&store, &secrets, &granted).unwrap();
+        let key = ai_grant_key("p");
+        let stored: crate::domain::AiGrant =
+            serde_json::from_str(&secrets.get(&key).unwrap().unwrap()).unwrap();
+        assert_eq!(stored, granted.ai_grant(None));
+        let off = Connection {
+            ai_access: AiAccess::Off,
+            ..granted.clone()
+        };
+        store_ai_grant(&store, &secrets, &off).unwrap();
+        assert_eq!(secrets.get(&key).unwrap(), None);
+        store_ai_grant(&store, &secrets, &granted).unwrap();
+        remove_connection(&store, &secrets, &sessions, "p", Some("payments"), |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            secrets.get(&key).unwrap(),
+            None,
+            "no grant left for a deleted connection"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 }

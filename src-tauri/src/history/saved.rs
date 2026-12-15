@@ -103,7 +103,7 @@ impl History {
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.with_db(|db| {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let taken: Option<String> = tx
                 .query_row(
                     "SELECT id FROM saved_queries WHERE folder = ?1 AND lower(name) = lower(?2) AND id <> ?3",

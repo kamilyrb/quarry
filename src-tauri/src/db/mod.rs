@@ -1279,4 +1279,4 @@ use std::sync::Arc;
 type Sessions = crate::driver::Sessions<Session>;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

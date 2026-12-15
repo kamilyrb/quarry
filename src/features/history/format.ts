@@ -28,4 +28,5 @@ export const auditIcon: Record<AuditRecord["event"], string> = {
   expired: "timer_off",
   write: "edit",
   "write-result": "task_alt",
+  "ai-access": "smart_toy",
 };

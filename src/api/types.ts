@@ -45,7 +45,13 @@ export interface Connection {
   readOnly: boolean;
   /** PEM file with the CA certificate(s) to trust instead of the system's (ADR-0029). */
   caCert?: string | null;
+  /** What the MCP server for Claude Code may do with it (ADR-0034); missing means off. */
+  aiAccess?: AiAccess;
 }
+
+/** Ordered: each level allows everything the one before it does. */
+export type AiAccess = "off" | "schema" | "read";
+export const AI_ACCESS: AiAccess[] = ["off", "schema", "read"];
 
 export interface Workspace {
   groups: Group[];
@@ -392,6 +398,8 @@ export interface HistoryEntry {
   durationMs: number | null;
   /** Consecutive identical runs folded into one entry. */
   runs: number;
+  /** `mcp` when the MCP server for Claude Code ran it (ADR-0034). */
+  source: "console" | "mcp";
 }
 
 export interface HistoryQuery {
@@ -417,6 +425,7 @@ export type AuditRecord = {
   | { event: "lock" }
   | { event: "expired" }
   | { event: "write"; statement: string; kind: StatementKind; truncated: boolean; redacted: boolean }
+  | { event: "ai-access"; from: AiAccess; to: AiAccess }
   | { event: "write-result"; outcome: "committed" | "failed" | "unknown"; rows_affected: number | null; error: string | null }
 );
 

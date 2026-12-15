@@ -59,6 +59,44 @@ pub struct Connection {
     /// these CAs are trusted, not the system's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_cert: Option<String>,
+    /// What the MCP server may do with this connection (ADR-0034). Only the app changes it.
+    #[serde(default)]
+    pub ai_access: AiAccess,
+}
+
+/// Keychain account of a connection's [`AiGrant`]; the password uses the bare id.
+pub fn ai_grant_key(connection_id: &str) -> String {
+    format!("ai-grant:{connection_id}")
+}
+
+/// The settings an AI access level was granted for. The workspace file can be edited by anything
+/// running as the user (Claude Code included); the keychain item cannot be changed without the
+/// app's own access (ADR-0034).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiGrant {
+    pub level: AiAccess,
+    /// Another engine is another target (ADR-0032).
+    pub engine: Engine,
+    pub env: Environment,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub database: String,
+    pub ca_cert: Option<String>,
+    /// The group's bastion the connection goes through.
+    pub ssh: Option<String>,
+}
+
+/// Ordered: each level allows everything the one before it does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiAccess {
+    #[default]
+    Off,
+    /// Schema search and table structure; no query runs.
+    Schema,
+    /// Schema, plus read-only queries.
+    Read,
 }
 
 impl Connection {
@@ -80,6 +118,52 @@ impl Connection {
             && self.database == other.database
     }
 
+    /// A new protected connection that already gives AI access needs its name typed, like raising it later.
+    pub fn creation_needs_confirmation(&self) -> bool {
+        self.is_protected() && self.ai_access != AiAccess::Off
+    }
+
+    /// Saving `next` exposes more to the MCP server (ADR-0034): AI access raised on a protected
+    /// connection, or a connection that has AI access becoming protected (relabelled prod / read-only).
+    pub fn ai_exposure_raised(&self, next: &Connection) -> bool {
+        next.ai_access != AiAccess::Off
+            && next.is_protected()
+            && (next.ai_access > self.ai_access || !self.is_protected())
+    }
+
+    /// What the app grants the MCP server for this connection as it is now (ADR-0034). Stored in the
+    /// keychain on every save; the MCP server refuses a connection whose file no longer matches it.
+    pub fn ai_grant(&self, ssh: Option<&str>) -> AiGrant {
+        // No `..`: a new field does not compile until it is either granted or listed here as not
+        // deciding where the password goes or what may run. `id` is the keychain key, `group` is
+        // granted as its bastion (`ssh`), and the MCP server forces `read_only`.
+        let Connection {
+            id: _,
+            name: _,
+            group: _,
+            read_only: _,
+            engine,
+            env,
+            host,
+            port,
+            database,
+            user,
+            ca_cert,
+            ai_access,
+        } = self;
+        AiGrant {
+            level: *ai_access,
+            engine: *engine,
+            env: *env,
+            host: host.clone(),
+            port: *port,
+            user: user.clone(),
+            database: database.clone(),
+            ca_cert: ca_cert.clone(),
+            ssh: ssh.map(str::to_string),
+        }
+    }
+
     /// True if saving `next` over `self` needs a typed confirmation (ADR-0004, ADR-0011): it would make
     /// writes easier (leaving `prod`, or turning read-only off), or it changes the identity of a protected
     /// connection (name, or where its keychain password is sent).
@@ -90,7 +174,9 @@ impl Connection {
         let identity_changed = self.name != next.name || !self.same_target(next);
         // A different trusted CA decides who may receive the password (ADR-0029).
         let trust_changed = self.ca_cert != next.ca_cert;
-        lowers || (protected && (identity_changed || trust_changed))
+        lowers
+            || self.ai_exposure_raised(next)
+            || (protected && (identity_changed || trust_changed))
     }
 }
 
@@ -118,6 +204,7 @@ mod tests {
             user: "u".into(),
             read_only,
             ca_cert: None,
+            ai_access: AiAccess::Off,
         }
     }
 
@@ -199,5 +286,56 @@ mod tests {
             ..dev.clone()
         };
         assert!(!dev.needs_confirmation_to_change_to(&dev_pinned));
+    }
+
+    #[test]
+    fn raising_ai_access_on_a_protected_connection_needs_the_name() {
+        let prod = conn(Environment::Prod, false);
+        let read = Connection {
+            ai_access: AiAccess::Read,
+            ..prod.clone()
+        };
+        assert!(prod.needs_confirmation_to_change_to(&read));
+        assert!(
+            !read.needs_confirmation_to_change_to(&prod),
+            "lowering is free"
+        );
+        let dev = conn(Environment::Dev, false);
+        assert!(!dev.needs_confirmation_to_change_to(&Connection {
+            ai_access: AiAccess::Read,
+            ..dev.clone()
+        }));
+        // Relabelling as prod and opening AI access in one save is still a raise on a protected one.
+        assert!(dev.needs_confirmation_to_change_to(&Connection {
+            env: Environment::Prod,
+            ai_access: AiAccess::Schema,
+            ..dev.clone()
+        }));
+        // So is relabelling a connection that already has AI access (two saves, same end state).
+        let dev_read = Connection {
+            ai_access: AiAccess::Read,
+            ..dev.clone()
+        };
+        for protected in [
+            Connection {
+                env: Environment::Prod,
+                ..dev_read.clone()
+            },
+            Connection {
+                read_only: true,
+                ..dev_read.clone()
+            },
+        ] {
+            assert!(dev_read.needs_confirmation_to_change_to(&protected));
+        }
+        assert_eq!(
+            serde_json::from_str::<Connection>(
+                r#"{"id":"c","name":"c","group":"g","env":"dev","host":"h","port":1,"database":"d","user":"u"}"#
+            )
+            .unwrap()
+            .ai_access,
+            AiAccess::Off,
+            "older workspace files default to off"
+        );
     }
 }

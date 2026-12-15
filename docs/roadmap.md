@@ -80,7 +80,17 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   özellikler (`estimate`, `health`, `grid-edit`, `diagram`, `structure`, `paging`, `full-export`) yetenek listesinde;
   backend yeteneği olmayan motoru reddeder, frontend `supports()` ile gizler (`list_engines`). Davranış değişmedi;
   PostgreSQL kodu `db/` altında yerinde. db-safety-reviewer'dan geçti.
-- Testler: **127 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **88 frontend**. Tüm ADR'ler kabul edildi
+- **Claude Code için MCP server** (ADR-0034): ayrı stdio binary `quarry-mcp` (`src-tauri/src/mcp.rs`, `rmcp`);
+  araçlar `list_connections` / `search_schema` / `describe_table` / `run_query`. Bağlantı başına `ai_access`
+  (off / schema / read, varsayılan off; Safety sekmesi); korumalı bağlantıda yükseltmek ad yazarak, değişiklik
+  audit log'a. MCP oturumu her zaman read-only açılır (`read_only = true` zorlanır), sorgular History'de "MCP"
+  işaretli (`history.db` `source` kolonu). Workspace'i ve keychain'i okur, yazmaz. Dosya düzenlenerek açılmasın
+  diye MCP sadece uygulamanın keychain'e yazdığı izinle (`ai-grant:<id>`: seviye + hedef + bastion) birebir eşleşen
+  bağlantıyı kullanır. db-safety-reviewer'dan geçti (dosyaya güvenme bulgusu bu izinle kapatıldı). Gerçek PostgreSQL'de testli;
+  2026-11-10'da yazıldı, 2026-12-15'te driver soyutlamasının üstüne taşındı (izin artık motoru da içerir);
+  Claude Code'a bağlanıp gerçek bir soruyla denenmedi. Kurulum: `cd src-tauri && cargo build --release --bin
+  quarry-mcp`, sonra `claude mcp add quarry -- <repo>/src-tauri/target/release/quarry-mcp`.
+- Testler: **133 Rust** (44'ü gerçek PostgreSQL ister, yoksa atlanır) + **90 frontend**. Tüm ADR'ler kabul edildi
   (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
@@ -90,9 +100,12 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
-   SSH tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS) denenmeli.
-2. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
-3. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+2. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
+   ADR-0034'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
+   **Önce** ADR-0034'teki açık güvenlik bulguları kararlaştırılmalı (izin keychain'de sahte üretilebilir mi,
+   dışarıdan değiştirilmiş dosyanın "Kaydet" ile aklanması, yetkili rolle `pg_read_file`).
+3. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
+4. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
 **Çalışma notları (yeni oturum için):**

@@ -37,3 +37,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0031 | [Proje adı Quarry](0031-proje-adi-quarry.md)                                             | Kabul edildi  | 2026-12-15 |
 | 0032 | [Çoklu veritabanı desteği ve driver soyutlaması](0032-coklu-veritabani.md)                 | Kabul edildi  | 2026-12-15 |
 | 0033 | [Driver soyutlamasının şekli](0033-driver-soyutlamasinin-sekli.md)                         | Kabul edildi  | 2026-12-15 |
+| 0034 | [Claude Code için MCP server](0034-mcp-server.md)                                          | Kabul edildi  | 2026-11-10 |

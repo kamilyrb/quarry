@@ -7,6 +7,7 @@ mod driver;
 mod error;
 mod files;
 mod history;
+pub mod mcp;
 mod redact;
 mod secrets;
 mod tunnel;

@@ -1,5 +1,5 @@
 // In-memory backend so the UI runs in a plain browser (`npm run dev`) without Tauri.
-import { opensReadOnly, protectedChanges } from "../safety/connection";
+import { creationNeedsConfirmation, opensReadOnly, protectedChanges } from "../safety/connection";
 import { inheritedSsh } from "../safety/environment";
 import { MAX_ROW_LIMIT, UNLOCK_MINUTES } from "./types";
 import type { Api, ApiError, EditTarget, Health, SavedQuery, RelationDetails, SchemaGraph, AuditRecord, HistoryEntry, HistoryOutcome, ColumnInfo, Relation, SchemaTree, Connection, Group, QueryResult, SessionMode, Statement, StatementKind, Workspace } from "./types";
@@ -156,7 +156,7 @@ export function createMockApi(initial: Workspace = sample): Api {
       id: (last?.id ?? 0) + 1, at: new Date().toISOString(), connectionId, connectionName: c.name, env: c.env, database: c.database,
       sql: stored, masked, truncated: false, kind: result?.statement.kind ?? mockClassify(text)[0]?.kind ?? null, outcome,
       errorCode: error?.code ?? null, sqlstate: error?.sqlstate ?? null, error: error && !masked ? error.message : null,
-      rows: result?.rowsAffected ?? null, durationMs: result?.durationMs ?? null, runs: 1,
+      rows: result?.rowsAffected ?? null, durationMs: result?.durationMs ?? null, runs: 1, source: "console",
     };
     if (last && last.connectionId === connectionId && last.sql === stored) history[0] = { ...entry, id: last.id, runs: last.runs + 1 };
     else history.unshift(entry);
@@ -218,14 +218,15 @@ export function createMockApi(initial: Workspace = sample): Api {
     },
     async upsertConnection(connection: Connection) {
       const existing = ws.connections.find((c) => c.id === connection.id);
-      if (existing && protectedChanges(existing, connection).length > 0) {
-        fail({ code: "confirmation_required", message: `changing '${existing.name}' needs a typed confirmation of its name` });
+      if (existing ? protectedChanges(existing, connection).length > 0 : creationNeedsConfirmation(connection)) {
+        fail({ code: "confirmation_required", message: `changing '${connection.name}' needs a typed confirmation of its name` });
       }
       return save(connection);
     },
     async confirmConnectionChange(connection, confirmation) {
       const existing = ws.connections.find((c) => c.id === connection.id);
-      if (existing && protectedChanges(existing, connection).length > 0 && confirmation !== existing.name) {
+      const needed = existing ? protectedChanges(existing, connection).length > 0 : creationNeedsConfirmation(connection);
+      if (needed && confirmation !== (existing ?? connection).name) {
         fail({ code: "confirmation_required", message: "confirmation does not match the connection name" });
       }
       return save(connection);

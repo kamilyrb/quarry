@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Connection, Group } from "../api/types";
-import { allowedParents, groupTree, protectedChanges, suggestedEnv } from "./connection";
+import { allowedParents, creationNeedsConfirmation, groupTree, protectedChanges, suggestedEnv } from "./connection";
 
 const base: Connection = { id: "c", name: "main", group: "g", env: "prod", host: "db", port: 5432, database: "app", user: "u", readOnly: false };
 
@@ -50,5 +50,24 @@ describe("trusted CA changes", () => {
     expect(protectedChanges({ ...base, env: "prod" }, { ...base, env: "prod", caCert: "/ca.pem" })).toEqual(["ca-cert"]);
     expect(protectedChanges({ ...base, env: "prod", caCert: "/ca.pem" }, { ...base, env: "prod", caCert: null })).toEqual(["ca-cert"]);
     expect(protectedChanges({ ...base, env: "dev" }, { ...base, env: "dev", caCert: "/ca.pem" })).toEqual([]);
+  });
+});
+
+describe("AI access (ADR-0034)", () => {
+  it("raising it on a protected connection needs the name; lowering and dev do not", () => {
+    expect(protectedChanges(base, { ...base, aiAccess: "read" })).toEqual(["ai-access"]);
+    expect(protectedChanges({ ...base, aiAccess: "read" }, { ...base, aiAccess: "schema" })).toEqual([]);
+    const dev = { ...base, env: "dev" as const };
+    expect(protectedChanges(dev, { ...dev, aiAccess: "read" })).toEqual([]);
+    expect(protectedChanges(dev, { ...dev, env: "prod", aiAccess: "schema" })).toEqual(["ai-access"]);
+    // Relabelling a connection that already has AI access, in a second save.
+    const devRead = { ...dev, aiAccess: "read" as const };
+    expect(protectedChanges(devRead, { ...devRead, env: "prod" })).toEqual(["ai-access"]);
+    expect(protectedChanges(devRead, { ...devRead, readOnly: true })).toEqual(["ai-access"]);
+  });
+  it("a new protected connection with AI access needs its name", () => {
+    expect(creationNeedsConfirmation({ ...base, aiAccess: "schema" })).toBe(true);
+    expect(creationNeedsConfirmation(base)).toBe(false);
+    expect(creationNeedsConfirmation({ ...base, env: "dev", aiAccess: "read" })).toBe(false);
   });
 });
