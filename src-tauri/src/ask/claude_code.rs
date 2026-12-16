@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -14,7 +15,7 @@ use tokio::process::Command;
 use super::{AskEvent, MAX_CALLS, system_prompt, tool_specs};
 use crate::domain::Connection;
 use crate::error::{AppError, AppResult};
-use crate::mcp::CONNECTION_ENV;
+use crate::mcp::Tools;
 
 /// The MCP server's name in the configuration given to Claude Code; its tools are `mcp__quarry__*`.
 const SERVER: &str = "quarry";
@@ -91,6 +92,7 @@ impl Cli {
     /// it the MCP server and the statement it may be running.
     pub async fn run(
         &self,
+        tools: &Arc<Tools>,
         conn: &Connection,
         model: &str,
         question: &str,
@@ -118,11 +120,12 @@ impl Cli {
             .iter()
             .map(|t| format!("{prefix}{}", t.name))
             .collect();
+        // The tools are served here, in the app, for this connection alone; Claude Code only gets
+        // a pipe to them. So the keychain is read by the app (once, cached) and by nothing else.
+        let socket = Socket::open(tools.clone(), conn.id.clone())?;
         let servers = json!({"mcpServers": {SERVER: {
             "command": mcp,
-            "args": [],
-            // The server refuses every other connection, whatever the model asks for.
-            "env": {CONNECTION_ENV: conn.id},
+            "args": ["--connect", socket.path],
         }}});
         let system = format!(
             "{}\n\nEvery tool takes a `connection`: always pass \"{}\".",
@@ -285,5 +288,52 @@ impl Cli {
             "it ended without an answer ({status}){}{said}. If it is not signed in, run `claude` in a terminal once",
             if said.is_empty() { "" } else { ": " }
         )))
+    }
+}
+
+/// A socket in a directory of its own that only this user can enter, served until dropped.
+pub(super) struct Socket {
+    dir: PathBuf,
+    pub path: PathBuf,
+    serving: tokio::task::JoinHandle<()>,
+}
+
+impl Socket {
+    #[cfg(unix)]
+    pub fn open(tools: Arc<Tools>, connection: String) -> AppResult<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        // Short (a socket path has ~100 bytes) and unguessable; creating it fails if it exists.
+        let name = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::env::temp_dir().join(format!("quarry-{}", &name[..12]));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let path = dir.join("mcp");
+        let listener = tokio::net::UnixListener::bind(&path)
+            .map_err(|e| failed(format!("could not open {} ({e})", path.display())))?;
+        let serving = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(crate::mcp::serve_on(
+                    tools.clone(),
+                    connection.clone(),
+                    stream,
+                ));
+            }
+        });
+        Ok(Self { dir, path, serving })
+    }
+
+    #[cfg(not(unix))]
+    fn open(_: Arc<Tools>, _: String) -> AppResult<Self> {
+        // shortcut: no named-pipe transport yet; add one when Windows is a target for the panel.
+        Err(failed(
+            "it is not supported on this system yet; choose the Claude API in the Ask settings",
+        ))
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        self.serving.abort();
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

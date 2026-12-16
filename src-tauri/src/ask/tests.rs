@@ -878,10 +878,15 @@ async fn claude_code_is_started_with_quarrys_tools_only_and_for_one_connection()
         "no run_query at the schema level"
     );
     let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
+    let server = &servers["mcpServers"]["quarry"];
+    assert_eq!(server["command"], "/somewhere/quarry-mcp");
     assert_eq!(
-        servers["mcpServers"]["quarry"],
-        json!({"command": "/somewhere/quarry-mcp", "args": [], "env": {"QUARRY_MCP_CONNECTION": "schema"}})
+        server["args"][0], "--connect",
+        "a pipe to the app, no keychain of its own"
     );
+    assert!(server["env"].is_null());
+    let socket = std::path::Path::new(server["args"][1].as_str().unwrap());
+    assert!(!socket.parent().unwrap().exists(), "closed with the answer");
     assert!(!args.contains(&"--model"), "Claude Code's own default");
     assert!(
         std::fs::read_to_string(side("stdin"))
@@ -941,4 +946,62 @@ async fn claude_code_is_started_with_quarrys_tools_only_and_for_one_connection()
         fx.audit_events().last().unwrap()["provider"],
         json!("claude-code")
     );
+}
+
+/// What `quarry-mcp --connect` is piped to: the app's own tools, for one connection.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_apps_socket_serves_one_connection_to_claude_code_and_closes() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let fx = fixture();
+    fx.save(&conn("schema", Environment::Dev, AiAccess::Schema), "pw");
+    fx.save(&conn("other", Environment::Dev, AiAccess::Read), "pw");
+    let socket = claude_code::Socket::open(fx.ask.tools.clone(), "schema".into()).unwrap();
+    let dir = socket.path.parent().unwrap().to_path_buf();
+    let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "only this user reaches the socket");
+
+    let (read, mut write) = tokio::net::UnixStream::connect(&socket.path)
+        .await
+        .unwrap()
+        .into_split();
+    let mut lines = BufReader::new(read).lines();
+    let mut send = async |message: Value| {
+        write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    };
+    send(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        }}),
+    )
+    .await;
+    let hello: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    assert!(hello["result"]["serverInfo"].is_object(), "{hello}");
+    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+
+    let call = |id: u32, name: &str, arguments: Value| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+    send(call(2, "list_connections", json!({}))).await;
+    let listed: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    let listed: Value =
+        serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["id"], "schema");
+
+    send(call(
+        3,
+        "run_query",
+        json!({"connection": "other", "sql": "SELECT 1"}),
+    ))
+    .await;
+    let refused = lines.next_line().await.unwrap().unwrap();
+    assert!(refused.contains("one connection only"), "{refused}");
+
+    drop(socket);
+    assert!(!dir.exists());
 }

@@ -243,7 +243,7 @@ pub trait Provider {
 pub struct Ask {
     path: PathBuf,
     store: WorkspaceStore,
-    tools: Tools,
+    tools: Arc<Tools>,
     secrets: Arc<dyn SecretStore>,
     audit: Arc<AuditLog>,
     /// Answers in progress, by request id.
@@ -263,11 +263,11 @@ impl Ask {
         Self {
             path: config.join(FILE_NAME),
             store: WorkspaceStore::new(config),
-            tools: Tools::new(
+            tools: Arc::new(Tools::new(
                 WorkspaceStore::new(config),
                 History::for_ask(data),
                 secrets.clone(),
-            ),
+            )),
             secrets,
             audit,
             running: Mutex::default(),
@@ -434,12 +434,18 @@ impl Ask {
         if settings.provider == ProviderKind::ClaudeCode {
             self.confirm_provider(conn, grant, &settings, req.confirmation.as_deref())?;
             let question = question(req);
-            let run = self.cli.run(conn, &settings.model, &question, emit);
+            let run = self
+                .cli
+                .run(&self.tools, conn, &settings.model, &question, emit);
             tokio::pin!(run);
-            // Dropping the run kills Claude Code, and with it the MCP server and its session.
+            // Dropping the run kills Claude Code; the statement it may be waiting for is the
+            // app's own and is cancelled like any other.
             return tokio::select! {
                 done = &mut run => done,
-                () = stop.notified() => Err(AppError::Cancelled),
+                () = stop.notified() => {
+                    self.tools.cancel(&conn.id).await;
+                    Err(AppError::Cancelled)
+                }
             };
         }
         let key = self.sealed_key(&settings)?.ok_or_else(|| {

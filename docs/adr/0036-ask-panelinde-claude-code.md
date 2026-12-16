@@ -27,10 +27,14 @@ girişidir.
    (ADR-0034). Claude Code başlarken araç listesini bildirmezse, listede Quarry'ninkilerden başka bir araç ya da
    birden fazla MCP server varsa süreç bir araç kullanamadan öldürülür (fail closed). Soru o anda gönderilmiş
    olabilir; engellenen, aracın çalışmasıdır. Uygulamanın kendi veri dizininde boş bir klasörde çalışır.
-3. **MCP server sekmenin bağlantısına bağlanır.** Panel `quarry-mcp`'yi `QUARRY_MCP_CONNECTION=<id>` ile başlatır;
-   server başka hiçbir bağlantıyı listelemez ve kullanmaz, sorguları History'ye "Ask" kaynağıyla yazar. ADR-0034'ün
-   bütün kontrolleri (seviye, mühürlü izin, zorunlu read-only, sunucu dosyası / parola katalogu reddi) aynı kodda,
-   aynen geçerlidir. `schema` seviyesinde `run_query` izin listesine de konmaz.
+3. **Araçları uygulamanın kendisi sunar, yalnızca sekmenin bağlantısı için.** Panel her soru için yalnızca bu
+   kullanıcının girebildiği (0700) rastgele adlı bir dizinde bir Unix soketi açar ve MCP araçlarını o soketten,
+   uygulamanın içinden sunar. Claude Code'a verilen MCP server `quarry-mcp --connect <soket>`'tir: stdin / stdout'u
+   sokete bağlayan bir borudur; workspace'i de keychain'i de okumaz. Server başka hiçbir bağlantıyı listelemez ve
+   kullanmaz. ADR-0034'ün bütün kontrolleri (seviye, mühürlü izin, zorunlu read-only, sunucu dosyası / parola
+   katalogu reddi) aynı `mcp::Tools` kodunda, aynen geçerlidir; `schema` seviyesinde `run_query` izin listesine de
+   konmaz. Böylece keychain'i yalnızca uygulama okur (macOS ikinci bir program için tekrar tekrar parola sormaz),
+   oturumlar, History ("Ask" kaynağı) ve Stop uygulamanın kendisinindir.
 4. **Ortamdaki anahtar ve adres kullanılmaz.** Süreç `ANTHROPIC_*`, `CLAUDE*`, `OTEL_*` ve `NODE_OPTIONS`
    değişkenleri olmadan başlatılır: anahtar API ücreti demektir; başka bir backend (Bedrock / Vertex), adres, hesap
    ya da telemetri hedefi verinin panelin göstermediği bir yere gitmesi demektir. Sonuç: `CLAUDE_CONFIG_DIR` ile
@@ -63,9 +67,7 @@ girişidir.
     (aynı kullanıcıyla çalışan program zaten ADR-0034'ün kapsam dışı bıraktığı tehdittir).
   - `quarry-mcp` uygulamanın yanında durmalıdır. Geliştirmede `cargo build --bin quarry-mcp` gerekir; `.app`
     paketine eklenmesi (ADR-0034'teki takip) bu yol için de şart.
-  - `quarry-mcp` ayrı bir program olduğu için macOS keychain'i ilk okumada izin sorabilir (MCP ile aynı).
-  - Stop, Claude Code sürecini öldürür; o anda çalışan sorgu sunucuda bitene kadar sürebilir ve History'ye
-    yazılmayabilir (API yolunda yazılır).
+  - Windows'ta bu sağlayıcı henüz çalışmaz (Unix soketi); panel bunu söyler, Claude API seçilebilir.
   - Sürüm bağımlılığı: bayraklar ve akış biçimi Claude Code 2.1.347 ile denendi; bayrakları tanımayan bir sürümde
     araç listesi kontrolü süreci durdurur.
   - **Claude Code hedefi mühürsüzdür.** API anahtarı olmadığı için `ask.json` silinir ya da elle `claude-code`
@@ -76,4 +78,12 @@ girişidir.
     sınırı yok; takılan bir Claude Code'u Stop durdurur.
   - Veritabanı adı ve bağlantı kimliği alt sürecin argümanlarında görünür (`ps`).
 - Takip edilmesi gerekenler: `quarry-mcp`'nin pakete eklenmesi; native uygulamada gerçek bir bağlantıyla deneme;
-  Windows'ta `claude.cmd` kurulumları (şimdilik yalnızca `claude.exe` aranır).
+  Windows için named pipe taşıması ve `claude.cmd` kurulumları.
+
+## Not (2026-12-16)
+
+İlk hâlde `quarry-mcp`, panel için de keychain'i kendisi okuyordu (bağlantı `QUARRY_MCP_CONNECTION` ile
+veriliyordu). Native denemede macOS her soruda, öğe başına keychain parolası sordu ve imzasız geliştirme
+derlemesinde "Her Zaman İzin Ver" kalıcı olmadı. Bu yüzden 3. madde yukarıdaki hâle getirildi: araçlar uygulamadan
+sunulur, `quarry-mcp` boru olur. Aynı değişiklikle Stop çalışan sorguyu iptal eder ve sorgu History'ye yazılır
+(önceki hâlde ikisi de eksikti).

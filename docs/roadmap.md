@@ -102,10 +102,10 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   Claude API ile denenmedi** (testler HTTP'yi yerel sahte sunucuyla dener).
   **Varsayılan sağlayıcı Claude Code** (ADR-0036, `ask/claude_code.rs`): panel makinedeki `claude`'u alt süreç olarak
   başlatır (VS Code eklentisi gibi), API anahtarı ve API ücreti yok. Claude Code yalnızca `quarry-mcp`'nin
-  araçlarını görür (yerleşik araç, kullanıcı ayarı, başka MCP server yok) ve server sekmenin bağlantısına bağlıdır
-  (`QUARRY_MCP_CONNECTION`). Bayraklar ve araç listesi gerçek Claude Code 2.1.347 ile denendi (araç çağrısız tek
+  araçlarını görür (yerleşik araç, kullanıcı ayarı, başka MCP server yok). Araçları uygulama kendi içinden, sekmenin
+  bağlantısı için bir Unix soketinden sunar; `quarry-mcp --connect` yalnızca borudur ve keychain'i okumaz. Bayraklar ve araç listesi gerçek Claude Code 2.1.347 ile denendi (araç çağrısız tek
   soru); gerçek bir bağlantıyla uçtan uca denenmedi.
-- Testler: **149 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
+- Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
   (0001–0036). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**

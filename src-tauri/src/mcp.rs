@@ -49,8 +49,6 @@ pub(crate) struct Tools {
     store: WorkspaceStore,
     history: History,
     secrets: Arc<dyn SecretStore>,
-    /// The one connection the tools may use; `None` is every connection with AI access.
-    only: Option<String>,
     /// Open sessions with the connection they were opened for; a changed connection reconnects.
     sessions: Mutex<HashMap<String, OpenSession>>,
 }
@@ -58,6 +56,9 @@ pub(crate) struct Tools {
 #[derive(Clone)]
 pub struct QuarryMcp {
     tools: Arc<Tools>,
+    /// The one connection this server may use: the Ask panel's Claude Code answers about the
+    /// tab's connection, not about every connection with AI access (ADR-0036). `None` is all.
+    only: Option<String>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -92,13 +93,23 @@ pub struct QueryArgs {
 impl QuarryMcp {
     #[cfg(test)]
     fn new(store: WorkspaceStore, history: History, secrets: Arc<dyn SecretStore>) -> Self {
-        Self::of(Tools::new(store, history, secrets))
+        Self::of(Arc::new(Tools::new(store, history, secrets)), None)
     }
 
-    fn of(tools: Tools) -> Self {
+    fn of(tools: Arc<Tools>, only: Option<String>) -> Self {
         Self {
-            tools: Arc::new(tools),
+            tools,
+            only,
             tool_router: Self::tool_router(),
+        }
+    }
+
+    fn allowed(&self, connection: &str) -> Result<(), String> {
+        match &self.only {
+            Some(only) if only != connection => Err(
+                "this session answers about one connection only; use the id list_connections returns".into(),
+            ),
+            _ => Ok(()),
         }
     }
 
@@ -106,7 +117,9 @@ impl QuarryMcp {
         description = "PostgreSQL connections Quarry lets you use, with their environment (local, dev, staging, prod) and access level: `schema` allows search_schema and describe_table, `read` also allows run_query."
     )]
     async fn list_connections(&self) -> Result<String, String> {
-        self.tools.list_connections().map_err(text)
+        self.tools
+            .list_connections(self.only.as_deref())
+            .map_err(text)
     }
 
     #[tool(
@@ -116,6 +129,7 @@ impl QuarryMcp {
         &self,
         Parameters(args): Parameters<SearchArgs>,
     ) -> Result<String, String> {
+        self.allowed(&args.connection)?;
         self.tools
             .search_schema(&args.connection, &args.text)
             .await
@@ -129,6 +143,7 @@ impl QuarryMcp {
         &self,
         Parameters(args): Parameters<DescribeArgs>,
     ) -> Result<String, String> {
+        self.allowed(&args.connection)?;
         self.tools
             .describe_table(&args.connection, &args.schema, &args.table)
             .await
@@ -139,6 +154,7 @@ impl QuarryMcp {
         description = "Run one read-only SQL statement. The session is always read-only, whatever the environment: writes, DDL, locks, side-effect functions and volatile user-defined functions are refused. Returns columns, rows and whether the result was cut at the limit."
     )]
     async fn run_query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, String> {
+        self.allowed(&args.connection)?;
         self.tools
             .run_query(&args.connection, &args.sql, args.limit)
             .await
@@ -156,25 +172,17 @@ impl Tools {
             store,
             history,
             secrets,
-            only: None,
             sessions: Mutex::default(),
         }
     }
 
-    /// Limits the tools to one connection: the Ask panel's Claude Code answers about the tab's
-    /// connection, not about every connection with AI access (ADR-0036).
-    pub(crate) fn only(mut self, connection: Option<String>) -> Self {
-        self.only = connection;
-        self
-    }
-
-    pub(crate) fn list_connections(&self) -> AppResult<String> {
+    pub(crate) fn list_connections(&self, only: Option<&str>) -> AppResult<String> {
         let ws = self.store.load()?;
         let list: Vec<Value> = ws
             .connections
             .iter()
             .filter(|c| c.ai_access != AiAccess::Off)
-            .filter(|c| self.only.as_ref().is_none_or(|only| *only == c.id))
+            .filter(|c| only.is_none_or(|only| only == c.id))
             .map(|c| {
                 json!({
                     "id": c.id,
@@ -249,11 +257,6 @@ impl Tools {
     /// The stored connection, if its access level allows `needed` and the keychain confirms the
     /// app granted it as it is now. Connects to nothing.
     pub(crate) fn granted(&self, id: &str, needed: AiAccess) -> AppResult<Granted> {
-        if self.only.as_deref().is_some_and(|only| only != id) {
-            return Err(AppError::Invalid(
-                "this session answers about one connection only; use the id list_connections returns".into(),
-            ));
-        }
         // Read again on every call: a level lowered in the app applies at once.
         let conn = self.store.connection(id)?;
         if conn.ai_access < needed {
@@ -444,27 +447,45 @@ fn app_dirs() -> AppResult<(PathBuf, PathBuf)> {
     ))
 }
 
-/// The one connection this server may use, when the Ask panel started it.
-pub const CONNECTION_ENV: &str = "QUARRY_MCP_CONNECTION";
-
 /// Serves MCP on stdin / stdout until the client closes it.
 pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let (config, data) = app_dirs()?;
-    // Set by the Ask panel when it starts Claude Code for one tab (ADR-0036).
-    let only = std::env::var(CONNECTION_ENV)
-        .ok()
-        .filter(|id| !id.is_empty());
-    let history = match only {
-        Some(_) => History::for_ask(&data),
-        None => History::for_mcp(&data),
-    };
-    let server = QuarryMcp::of(
-        Tools::new(WorkspaceStore::new(&config), history, Arc::new(Keychain)).only(only),
-    )
-    .serve(rmcp::transport::stdio())
-    .await?;
+    let tools = Tools::new(
+        WorkspaceStore::new(&config),
+        History::for_mcp(&data),
+        Arc::new(Keychain),
+    );
+    let server = QuarryMcp::of(Arc::new(tools), None)
+        .serve(rmcp::transport::stdio())
+        .await?;
     server.waiting().await?;
     Ok(())
+}
+
+/// Serves the tools for one connection on a stream the app opened, from inside the app: the Ask
+/// panel's Claude Code reaches it through `quarry-mcp --connect` (ADR-0036), so the keychain is
+/// read by the app alone and the sessions, History and cancel are the app's own.
+#[cfg(unix)]
+pub(crate) async fn serve_on(tools: Arc<Tools>, only: String, stream: tokio::net::UnixStream) {
+    if let Ok(server) = QuarryMcp::of(tools, Some(only))
+        .serve(stream.into_split())
+        .await
+    {
+        let _ = server.waiting().await;
+    }
+}
+
+/// `quarry-mcp --connect <socket>`: stdin and stdout become the app's socket and nothing else is
+/// read, not the workspace and not the keychain.
+#[cfg(unix)]
+pub async fn bridge(socket: &str) -> std::io::Result<()> {
+    let (mut from_app, mut to_app) = tokio::net::UnixStream::connect(socket).await?.into_split();
+    let (mut stdin, mut stdout) = (tokio::io::stdin(), tokio::io::stdout());
+    // Either side closing ends the server.
+    tokio::select! {
+        r = tokio::io::copy(&mut stdin, &mut to_app) => r.map(drop),
+        r = tokio::io::copy(&mut from_app, &mut stdout) => r.map(drop),
+    }
 }
 
 #[cfg(test)]
@@ -574,14 +595,7 @@ mod tests {
         );
 
         // Started by the Ask panel for one tab: the other connections are not there.
-        let bound = QuarryMcp::of(
-            Tools::new(
-                WorkspaceStore::new(&dir),
-                History::for_mcp(&dir),
-                secrets.clone(),
-            )
-            .only(Some("dev".into())),
-        );
+        let bound = QuarryMcp::of(mcp.tools.clone(), Some("dev".into()));
         let listed: Vec<Value> =
             serde_json::from_str(&bound.list_connections().await.unwrap()).unwrap();
         assert_eq!(listed.len(), 1);
