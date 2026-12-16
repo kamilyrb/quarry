@@ -87,3 +87,9 @@ veriliyordu). Native denemede macOS her soruda, öğe başına keychain parolas�
 derlemesinde "Her Zaman İzin Ver" kalıcı olmadı. Bu yüzden 3. madde yukarıdaki hâle getirildi: araçlar uygulamadan
 sunulur, `quarry-mcp` boru olur. Aynı değişiklikle Stop çalışan sorguyu iptal eder ve sorgu History'ye yazılır
 (önceki hâlde ikisi de eksikti).
+
+İnceleme (db-safety-reviewer) sonrası: cevap nasıl biterse bitsin (Stop, hata, araç sınırı) önce Claude Code
+öldürülür ve soket kapanır, sonra çalışan sorgu iptal edilir; `quarry-mcp` tanımadığı argümanla tam sunucuya
+düşmez. Kabul edilen: oturum bağlantı başına ortak olduğu için bir sekmede biten cevap, aynı bağlantıdaki başka bir
+sekmenin Ask sorgusunu da iptal edebilir (okuma iptal olur; konsol oturumları etkilenmez). Stop sırasında çalışan
+sorgunun History'ye yazılması denenmedi.

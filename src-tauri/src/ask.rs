@@ -434,19 +434,22 @@ impl Ask {
         if settings.provider == ProviderKind::ClaudeCode {
             self.confirm_provider(conn, grant, &settings, req.confirmation.as_deref())?;
             let question = question(req);
-            let run = self
-                .cli
-                .run(&self.tools, conn, &settings.model, &question, emit);
-            tokio::pin!(run);
-            // Dropping the run kills Claude Code; the statement it may be waiting for is the
-            // app's own and is cancelled like any other.
-            return tokio::select! {
-                done = &mut run => done,
-                () = stop.notified() => {
-                    self.tools.cancel(&conn.id).await;
-                    Err(AppError::Cancelled)
+            let done = {
+                let run = self
+                    .cli
+                    .run(&self.tools, conn, &settings.model, &question, emit);
+                tokio::pin!(run);
+                tokio::select! {
+                    done = &mut run => done,
+                    () = stop.notified() => Err(AppError::Cancelled),
                 }
             };
+            // Claude Code is killed and its socket closed by now. Whatever ended the answer
+            // early, a statement it was waiting for is the app's own: stop that too.
+            if done.is_err() {
+                self.tools.cancel(&conn.id).await;
+            }
+            return done;
         }
         let key = self.sealed_key(&settings)?.ok_or_else(|| {
             AppError::Invalid(

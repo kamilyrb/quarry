@@ -88,8 +88,8 @@ fn text_of(content: &Value) -> String {
 }
 
 impl Cli {
-    /// Asks Claude Code `question` about `conn`. Dropping the future kills Claude Code, and with
-    /// it the MCP server and the statement it may be running.
+    /// Asks Claude Code `question` about `conn`. Dropping the future kills Claude Code and closes
+    /// the socket its tools are served on; the caller cancels the statement that may be running.
     pub async fn run(
         &self,
         tools: &Arc<Tools>,
@@ -308,11 +308,15 @@ impl Socket {
         let dir = std::env::temp_dir().join(format!("quarry-{}", &name[..12]));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let path = dir.join("mcp");
-        let listener = tokio::net::UnixListener::bind(&path)
-            .map_err(|e| failed(format!("could not open {} ({e})", path.display())))?;
+        let listener = tokio::net::UnixListener::bind(&path).map_err(|e| {
+            let _ = std::fs::remove_dir(&dir);
+            failed(format!("could not open {} ({e})", path.display()))
+        })?;
         let serving = tokio::spawn(async move {
+            // Owned by this task, so the connections end with it when the socket is dropped.
+            let mut connections = tokio::task::JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(crate::mcp::serve_on(
+                connections.spawn(crate::mcp::serve_on(
                     tools.clone(),
                     connection.clone(),
                     stream,
