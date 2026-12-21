@@ -886,6 +886,45 @@ pub async fn ask(
     .await
 }
 
+/// What a model is doing with a connection, for the Explorer (display only).
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiActivity {
+    connection_id: String,
+    /// The Ask panel is writing an answer about it right now.
+    asking: bool,
+    /// When the MCP server for Claude Code last ran a query on it. That server is another program:
+    /// the app only sees what it left in History, so its schema lookups do not show.
+    last_mcp: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_ai_activity(
+    ask: State<'_, Ask>,
+    history: State<'_, History>,
+) -> AppResult<Vec<AiActivity>> {
+    let mut all: Vec<AiActivity> = history
+        .last_by_source("mcp")?
+        .into_iter()
+        .map(|(connection_id, at)| AiActivity {
+            connection_id,
+            asking: false,
+            last_mcp: Some(at),
+        })
+        .collect();
+    for id in ask.asking() {
+        match all.iter_mut().find(|a| a.connection_id == id) {
+            Some(a) => a.asking = true,
+            None => all.push(AiActivity {
+                connection_id: id,
+                asking: true,
+                last_mcp: None,
+            }),
+        }
+    }
+    Ok(all)
+}
+
 #[tauri::command]
 pub fn cancel_ask(ask: State<'_, Ask>, id: String) {
     ask.cancel(&id);

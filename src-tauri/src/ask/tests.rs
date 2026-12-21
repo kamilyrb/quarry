@@ -771,6 +771,17 @@ async fn the_loop_runs_the_shared_tools_read_only_and_marks_the_history() {
             .iter()
             .all(|e| e.source == "ask" && e.connection_id == "read")
     );
+    // What the Explorer's activity marker reads.
+    let last = History::new(&fx.dir).last_by_source("ask").unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!((last[0].0.as_str(), &last[0].1), ("read", &history[0].at));
+    assert!(
+        History::new(&fx.dir)
+            .last_by_source("mcp")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(fx.ask.asking().is_empty(), "no answer is running any more");
 }
 
 /// Claude Code is stood in for by a script that records how it was started and plays back a

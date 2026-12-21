@@ -434,6 +434,15 @@ export type AuditRecord = {
 /** A line that could not be parsed (e.g. cut off by a crash) arrives as `{ event: "unreadable" }`. */
 export type AuditLine = AuditRecord | { event: "unreadable" };
 
+/** What a model is doing with a connection, for the Explorer. Display only. */
+export interface AiActivity {
+  connectionId: string;
+  /** The Ask panel is writing an answer about it right now. */
+  asking: boolean;
+  /** When the MCP server for Claude Code last ran a query on it (from History); its schema lookups do not show. */
+  lastMcp: string | null;
+}
+
 /** Where the Ask panel sends questions (ADR-0035). The API key is never part of it. */
 export interface ProviderSettings {
   /** `claude-code`: the Claude Code installed on this machine, with its own sign-in and no API key (ADR-0036). */
@@ -585,4 +594,6 @@ export interface Api {
    */
   ask(request: AskRequest, onEvent: (event: AskEvent) => void): Promise<void>;
   cancelAsk(id: string): Promise<void>;
+  /** Connections a model is using or used recently; connections with nothing to say are left out. */
+  getAiActivity(): Promise<AiActivity[]>;
 }

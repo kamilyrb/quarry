@@ -5,6 +5,8 @@ import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
 import { envColor, groupPath } from "../../safety/environment";
 import { useApp } from "../../state/store";
+import { ago, MCP_LIVE_MS, useAiActivity, useAiActivityPolling } from "../ask/activity";
+import { useNow } from "../../components/useNow";
 import { buildRows, type Row } from "./rows";
 import { CategoryRow, ColumnRow, FunctionRow, pad, RelationRow, SchemaRow, StatusRow } from "./SchemaTree";
 
@@ -15,6 +17,7 @@ const ROW = 28;
 export function Explorer() {
   const { workspace, treeMode, setTreeMode, envFilter, setEnvFilter, openDialog, activeConnectionId, loadSchema, loadColumns, expanded, schemas, columns } = useApp();
   const [query, setQuery] = useState("");
+  useAiActivityPolling();
   const rows = useMemo(
     () => buildRows({ workspace, treeMode, envFilter, expanded, query, schemas, columns }),
     [workspace, treeMode, envFilter, expanded, query, schemas, columns],
@@ -133,6 +136,18 @@ function ConnectionRow({ row }: { row: Extract<Row, { kind: "connection" }> }) {
   const { workspace, activeConnectionId, selectConnection, toggleExpanded } = useApp();
   const { conn } = row;
   const color = envColor(conn.env);
+  const level = conn.aiAccess ?? "off";
+  const activity = useAiActivity((s) => s.byId[conn.id]);
+  const now = useNow(level !== "off" && !!activity?.lastMcp);
+  // With AI access off nothing is shown, whatever History says about earlier days.
+  const mcp = level !== "off" && activity?.lastMcp ? ago(activity.lastMcp, now) : null;
+  const asking = level !== "off" && !!activity?.asking;
+  const live = asking || (!!mcp && now - new Date(activity!.lastMcp!).getTime() < MCP_LIVE_MS);
+  const aiTitle = [
+    t("explorer.ai.level", { level: t(`conn.ai.${level}` as MessageKey) }),
+    asking ? t("explorer.ai.asking") : null,
+    mcp ? t("explorer.ai.mcp", { when: mcp }) : null,
+  ].filter(Boolean).join(" · ");
   return (
     <div className={`node ${activeConnectionId === conn.id ? "sel" : ""}`} style={pad(row.depth)} onClick={() => selectConnection(conn.id)}
       role="treeitem" aria-expanded={row.open}>
@@ -141,6 +156,8 @@ function ConnectionRow({ row }: { row: Extract<Row, { kind: "connection" }> }) {
       <span className="env-dot" style={{ background: color }} />
       <span className="lbl"><b>{conn.name}</b>{row.showPath && <span style={{ color: "var(--on-surface-var)", fontWeight: 400 }}> {groupPath(workspace.groups, conn.group)}</span>}</span>
       {conn.env === "prod" && <Icon name="lock" small style={{ color: "var(--env-prod)" }} />}
+      {level !== "off" && <span className={`ai-mark ${live ? "live" : ""}`} title={aiTitle} aria-label={aiTitle} role="img">
+        <Icon name="smart_toy" small />{asking ? t("explorer.ai.tag.ask") : live ? t("explorer.ai.tag.mcp") : null}</span>}
       <span className="meta"><span className="env-tag" style={{ color, borderColor: color }}>{t(`env.${conn.env}` as MessageKey)}</span></span>
     </div>
   );

@@ -146,6 +146,8 @@ export function createMockApi(initial: Workspace = sample): Api {
   /** Protected connection id -> the destination its name was typed for. */
   const askConfirmed = new Map<string, string>();
   const askCancelled = new Set<string>();
+  /** Answers in progress: request id to connection id. */
+  const askRunning = new Map<string, string>();
   const auditLine = (connectionId: string) => {
     const c = ws.connections.find((x) => x.id === connectionId)!;
     return { at: new Date().toISOString(), connection_id: c.id, connection: c.name, env: c.env, host: c.host, port: c.port, database: c.database, user: c.user };
@@ -410,6 +412,8 @@ export function createMockApi(initial: Workspace = sample): Api {
       return { ...askSettings };
     },
     async ask(request, onEvent) {
+      askRunning.set(request.id, request.connectionId);
+      try { await (async () => {
       const c = ws.connections.find((x) => x.id === request.connectionId) ?? fail({ code: "invalid", message: `unknown connection ${request.connectionId}` });
       const level = c.aiAccess ?? "off";
       if (level === "off") fail({ code: "invalid", message: `Quarry does not allow this for '${c.name}' (AI access: off); it can be changed in the connection's settings` });
@@ -454,6 +458,14 @@ export function createMockApi(initial: Workspace = sample): Api {
         await tool("search_schema", { text: "users" });
         await say(`(mock answer) The error was: ${request.error ?? "(no message)"}\n\nA likely fix:\n\n\`\`\`sql\nSELECT id, email FROM public.users LIMIT 100;\n\`\`\`\n\nCheck the column names against the table before running it.`);
       }
+      })(); } finally { askRunning.delete(request.id); }
+    },
+    async getAiActivity() {
+      const asking = new Set(askRunning.values());
+      // The preview shows one connection Claude Code "just used"; tests start with none.
+      const lastMcp = new Map<string, string>(initial === sample ? [["dev", new Date(Date.now() - 60_000).toISOString()]] : []);
+      for (const h of history) if (h.source === "mcp" && !lastMcp.has(h.connectionId)) lastMcp.set(h.connectionId, h.at);
+      return [...new Set([...asking, ...lastMcp.keys()])].map((id) => ({ connectionId: id, asking: asking.has(id), lastMcp: lastMcp.get(id) ?? null }));
     },
     async cancelAsk(id) {
       askCancelled.add(id);

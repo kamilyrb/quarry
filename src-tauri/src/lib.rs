@@ -73,6 +73,7 @@ pub fn run() {
             commands::export_query,
             commands::choose_certificate,
             commands::get_ask_settings,
+            commands::get_ai_activity,
             commands::set_ask_settings,
             commands::delete_ask_api_key,
             commands::ask,

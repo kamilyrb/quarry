@@ -494,3 +494,9 @@ table.grid.fixed { table-layout: fixed; min-width: 0; }
 .ask-form .muted { font-size: 12px; }
 .ask-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ask-actions .btn { height: 30px; padding: 0 12px; font-size: 12.5px; }
+
+/* Explorer: a connection a model may use (ADR-0034), lit while one is using it. */
+.ai-mark { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: 4px; color: var(--on-surface-var); font: 10px var(--mono); }
+.ai-mark.live { color: var(--primary); animation: ai-pulse 1.6s ease-in-out infinite; }
+@keyframes ai-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .ai-mark.live { animation: none; } }

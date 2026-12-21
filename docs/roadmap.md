@@ -105,8 +105,13 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   araçlarını görür (yerleşik araç, kullanıcı ayarı, başka MCP server yok). Araçları uygulama kendi içinden, sekmenin
   bağlantısı için bir Unix soketinden sunar; `quarry-mcp --connect` yalnızca borudur ve keychain'i okumaz. Bayraklar ve araç listesi gerçek Claude Code 2.1.347 ile denendi (araç çağrısız tek
   soru); gerçek bir bağlantıyla uçtan uca denenmedi.
+  **Explorer'da AI işareti:** AI erişimi açık bağlantıların yanında küçük simge (seviye ipucunda); Ask paneli o
+  bağlantı için cevap yazarken "Ask", Claude Code MCP ile son 2 dakikada sorgu çalıştırdıysa "MCP" olarak yanar
+  (`get_ai_activity`, yalnızca gösterim). MCP server ayrı program olduğu için uygulama onu yalnızca History'den
+  görür: `schema` seviyesindeki aramalar görünmez.
+- Geliştirme derlemeleri `QUARRY_SIGN_IDENTITY` verilince imzalanır (ADR-0037), keychain bir kez sorar.
 - Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0036). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+  (0001–0037). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 0. **Faz M, adım 2: MySQL / MariaDB** (kendi ADR'ı). İlk iş: motor bağımsız güvenlik mantığını (mod kararı, unlock

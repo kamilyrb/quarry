@@ -247,7 +247,7 @@ pub struct Ask {
     secrets: Arc<dyn SecretStore>,
     audit: Arc<AuditLog>,
     /// Answers in progress, by request id.
-    running: Mutex<HashMap<String, Arc<Notify>>>,
+    running: Mutex<HashMap<String, (String, Arc<Notify>)>>,
     /// Where `claude` and `quarry-mcp` are; found on this machine unless a test names them.
     cli: claude_code::Cli,
 }
@@ -392,9 +392,15 @@ impl Ask {
             .or_else(|_| self.secrets.set(SEAL_ACCOUNT, ""))
     }
 
+    /// The connections an answer is being written for right now, for the Explorer's indicator.
+    pub fn asking(&self) -> Vec<String> {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.values().map(|(conn, _)| conn.clone()).collect()
+    }
+
     /// Stops an answer in progress and the query it may be running.
     pub fn cancel(&self, id: &str) {
-        if let Some(stop) = self
+        if let Some((_, stop)) = self
             .running
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -414,7 +420,7 @@ impl Ask {
     ) -> AppResult<()> {
         let stop = Arc::new(Notify::new());
         let running = || self.running.lock().unwrap_or_else(|e| e.into_inner());
-        running().insert(req.id.clone(), stop.clone());
+        running().insert(req.id.clone(), (req.connection_id.clone(), stop.clone()));
         let result = self.answer(req, provider, emit, &stop).await;
         running().remove(&req.id);
         result

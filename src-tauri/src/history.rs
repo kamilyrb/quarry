@@ -480,6 +480,19 @@ impl History {
         })
     }
 
+    /// When each connection last ran a query for `source` (`mcp`, `ask`): what the Explorer shows
+    /// as AI activity. Display only.
+    pub fn last_by_source(&self, source: &str) -> AppResult<Vec<(String, String)>> {
+        self.with_db(|db| {
+            let mut stmt = db.prepare(
+                "SELECT connection_id, max(at) FROM query_history WHERE source = ?1
+                 GROUP BY connection_id",
+            )?;
+            let rows = stmt.query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
     /// Deletes every entry and compacts the file. Old pages may still survive in freed disk blocks
     /// (SQLite's rollback journal is unlinked, not overwritten).
     pub fn clear(&self) -> AppResult<()> {

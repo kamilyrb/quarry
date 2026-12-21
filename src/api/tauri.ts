@@ -51,4 +51,5 @@ export const tauriApi: Api = {
     return invoke("ask", { request, onEvent: channel });
   },
   cancelAsk: (id) => invoke("cancel_ask", { id }),
+  getAiActivity: () => invoke("get_ai_activity"),
 };
