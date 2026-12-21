@@ -14,6 +14,7 @@ import { emptyRun, supports, useApp, useSupports, type ConsoleTab } from "../../
 import { ResultGrid } from "./ResultGrid";
 import { ExportDialog } from "../export/ExportDialog";
 import { AskPanel } from "../ask/AskPanel";
+import { suggest } from "./complete";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import {
   blockReason, byteToUtf16, confirmReasons, errorOffset, statementAt, toEditor, type ConfirmReason, type EditorStatement,
@@ -223,6 +224,27 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
     }
   };
 
+  /**
+   * Schema completion from what the explorer has loaded. Typing fetches the schema or a table's
+   * columns only while the connection is open; asking for the list (Ctrl-Space) connects, the
+   * same way expanding the connection in the explorer does.
+   */
+  const complete = async (doc: string, pos: number, explicit: boolean) => {
+    const app = useApp.getState;
+    const connected = explicit || !!app().sessions[connection.id];
+    if (!app().schemas[connection.id] && connected) await app().loadSchema(connection.id);
+    const tree = app().schemas[connection.id];
+    if (tree?.status !== "ready") return null;
+    const columnsOf = (r: { oid: number }) => {
+      const c = app().columns[`${connection.id}:${r.oid}`];
+      return c?.status === "ready" ? c.data : undefined;
+    };
+    const first = suggest(doc, pos, tree.data, columnsOf, explicit);
+    if (!first?.need.length || !connected) return first;
+    await Promise.all(first.need.slice(0, 8).map((r) => app().loadColumns(connection.id, r.oid)));
+    return suggest(doc, pos, tree.data, columnsOf, explicit);
+  };
+
   /** Puts SQL from an answer into the editor and never runs it (ADR-0035). */
   const insert = (sql: string) => {
     const view = editor.current?.view();
@@ -298,7 +320,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       </header>
       <div className="code cm-code">
         <SqlEditor ref={editor} tabId={tab.id} initial={tab.sql} placeholderText={t("console.placeholder")}
-          onChange={(sql) => setTabSql(tab.id, sql)} onRun={start} onSave={save} />
+          onChange={(sql) => setTabSql(tab.id, sql)} onRun={start} onSave={save} onComplete={complete} />
       </div>
       <div className="splitter" />
       <div className="panel">

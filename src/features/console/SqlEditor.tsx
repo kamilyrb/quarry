@@ -1,14 +1,16 @@
 // CodeMirror 6 SQL editor (ADR-0013). One EditorState per console tab is kept outside React, so
 // switching tabs keeps text, cursor and undo history.
+import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
-import { HighlightStyle, bracketMatching, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, bracketMatching, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type { Suggestions } from "./complete";
 
 const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: "var(--syn-kw)", fontWeight: "500" },
@@ -30,6 +32,11 @@ const theme = EditorView.theme({
   },
   ".cm-mark-error": { textDecoration: "underline wavy var(--error)", backgroundColor: "color-mix(in srgb, var(--error) 14%, transparent)" },
   ".cm-placeholder": { color: "var(--outline)" },
+  ".cm-tooltip": { backgroundColor: "var(--surface-high)", color: "var(--on-surface)", border: "1px solid var(--outline-var)", borderRadius: "8px", boxShadow: "var(--shadow)", overflow: "hidden" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--mono)", fontSize: "12px", maxHeight: "16em" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--primary-c)", color: "var(--on-primary-c)" },
+  ".cm-completionDetail": { color: "var(--on-surface-var)", fontStyle: "normal", marginLeft: "1em" },
+  ".cm-tooltip-autocomplete ul li[aria-selected] .cm-completionDetail": { color: "inherit", opacity: "0.8" },
 });
 
 /** Highlights one range (an error position, or a blocked statement). */
@@ -53,7 +60,15 @@ const markField = StateField.define({
 
 const states = new Map<string, EditorState>();
 /** A saved EditorState outlives the component, so its extensions look callbacks up by tab id. */
-const handlers = new Map<string, { onChange(sql: string): void; onRun(): void; onSave(): void }>();
+const handlers = new Map<string, { onChange(sql: string): void; onRun(): void; onSave(): void; onComplete: Props["onComplete"] }>();
+
+/** Schema names from the tab's connection, next to the SQL keywords the language already offers. */
+const schemaSource = (tabId: string) => async (ctx: CompletionContext): Promise<CompletionResult | null> => {
+  if (/String|Comment/.test(syntaxTree(ctx.state).resolveInner(ctx.pos, -1).name)) return null;
+  const found = await handlers.get(tabId)?.onComplete(ctx.state.doc.toString(), ctx.pos, ctx.explicit);
+  if (!found?.options.length || ctx.aborted) return null;
+  return { from: found.from, options: found.options, validFor: /^[\w$]*$/ };
+};
 
 export function forgetEditorState(tabId: string) {
   states.delete(tabId);
@@ -72,12 +87,14 @@ interface Props {
   onChange(sql: string): void;
   onRun(): void;
   onSave(): void;
+  /** Names to offer at `pos`; may load them first. */
+  onComplete(doc: string, pos: number, explicit: boolean): Promise<Suggestions | null>;
 }
 
-export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({ tabId, initial, placeholderText, onChange, onRun, onSave }, ref) {
+export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({ tabId, initial, placeholderText, onChange, onRun, onSave, onComplete }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  handlers.set(tabId, { onChange, onRun, onSave });
+  handlers.set(tabId, { onChange, onRun, onSave, onComplete });
 
   useImperativeHandle(ref, () => ({
     view: () => view.current,
@@ -88,11 +105,13 @@ export const SqlEditor = forwardRef<SqlEditorHandle, Props>(function SqlEditor({
     const extensions: Extension[] = [
       lineNumbers(), highlightActiveLineGutter(), history(), drawSelection(), highlightActiveLine(), bracketMatching(),
       sql({ dialect: PostgreSQL, upperCaseKeywords: true }),
+      PostgreSQL.language.data.of({ autocomplete: schemaSource(tabId) }),
+      autocompletion({ icons: false }),
       syntaxHighlighting(highlight), theme, markField, placeholder(placeholderText),
       keymap.of([
         { key: "Mod-Enter", preventDefault: true, run: () => { handlers.get(tabId)?.onRun(); return true; } },
         { key: "Mod-s", preventDefault: true, run: () => { handlers.get(tabId)?.onSave(); return true; } },
-        ...defaultKeymap, ...historyKeymap, indentWithTab,
+        ...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab,
       ]),
       EditorView.updateListener.of((u) => { if (u.docChanged) handlers.get(tabId)?.onChange(u.state.doc.toString()); }),
       EditorView.contentAttributes.of({ "aria-label": "SQL editor", spellcheck: "false" }),

@@ -110,7 +110,10 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   (`get_ai_activity`, yalnızca gösterim). MCP server ayrı program olduğu için uygulama onu yalnızca History'den
   görür: `schema` seviyesindeki aramalar görünmez.
 - Geliştirme derlemeleri `QUARRY_SIGN_IDENTITY` verilince imzalanır (ADR-0037), keychain bir kez sorar.
-- Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **92 frontend**. Tüm ADR'ler kabul edildi
+- **Editörde şema tamamlama:** yazarken tablo, view, şema, fonksiyon ve sorgudaki tabloların kolonları (alias ile de)
+  açılır listede. Yazmak veritabanına bağlanmaz (yalnızca açık oturumda eksik kolonları çeker); Ctrl-Space,
+  Explorer'da bağlantıyı açmak gibi, bağlanıp şemayı yükler. Hayalet metin Faz 3'te bekliyor.
+- Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **100 frontend**. Tüm ADR'ler kabul edildi
   (0001–0037). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
@@ -191,7 +194,9 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
 
 | Özellik | Zorluk | Not |
 |---|---|---|
-| Bağlama duyarlı autocomplete (alias, JOIN, CTE) | 🔴 | Yarım yazılmış SQL'i tolere eden bir parser gerekiyor |
+| Şema tamamlama (tablo, kolon, alias'tan kolon) ✅ | 🟢 | Yüklü şemadan, model yok; `src/features/console/complete.ts` |
+| Bağlama duyarlı autocomplete (CTE, alt sorgu, virgüllü FROM) | 🔴 | Yarım yazılmış SQL'i tolere eden bir parser gerekiyor |
+| Hayalet metin (model destekli satır içi tamamlama) | 🔴 | Otomatik olanı hızlı model ister (API ücreti) ve her duraklamada SQL + şema dışarı gider: ADR + güvenlik incelemesi şart. Ara yol: kısayolla tetiklenen "sorguyu tamamla", Ask panelinin izin yolundan (ADR-0035/0036) |
 | Görsel EXPLAIN ve index önerisi | 🟡 | `EXPLAIN (ANALYZE, FORMAT JSON)` |
 | ER diyagramı (otomatik yerleşim) ✅ | 🟡 | `elkjs`, ADR-0020 |
 | Ortamlar arası şema karşılaştırma | 🔴 | Diff + migration üretimi |
