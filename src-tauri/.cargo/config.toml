@@ -1,0 +1,7 @@
+# macOS dev builds are signed before they run, so the keychain's "Always Allow" survives a rebuild
+# (ADR-0037). Does nothing unless QUARRY_SIGN_IDENTITY is set.
+[target.aarch64-apple-darwin]
+runner = "scripts/sign-and-run.sh"
+
+[target.x86_64-apple-darwin]
+runner = "scripts/sign-and-run.sh"

@@ -40,3 +40,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0034 | [Claude Code için MCP server](0034-mcp-server.md)                                          | Kabul edildi  | 2026-11-10 |
 | 0035 | [Uygulama içi Ask paneli ve model sağlayıcı soyutlaması](0035-ask-paneli-ve-saglayici-soyutlamasi.md) | Kabul edildi  | 2026-12-15 |
 | 0036 | [Ask panelinin varsayılan modeli makinedeki Claude Code](0036-ask-panelinde-claude-code.md) | Kabul edildi  | 2026-12-15 |
+| 0037 | [macOS'ta geliştirme derlemeleri imzalanır](0037-gelistirme-derlemelerini-imzalamak.md)          | Kabul edildi  | 2026-12-21 |
