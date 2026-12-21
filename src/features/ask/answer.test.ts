@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitAnswer } from "./answer";
+import { blocks, inline, splitAnswer } from "./answer";
 
 describe("splitAnswer", () => {
   it("separates prose from SQL blocks and drops the language tag", () => {
@@ -18,5 +18,30 @@ describe("splitAnswer", () => {
     ]);
     // Only the fence line so far: nothing to insert yet.
     expect(splitAnswer("Try\n```sq")).toEqual([{ text: "Try", sql: null }]);
+  });
+});
+
+describe("answer formatting", () => {
+  it("reads headings, lists, tables and paragraphs", () => {
+    expect(blocks("## Result\nThere are **590** tables,\nall in `public`.\n\n- one\n- two\n\n1. first\n2) second\n\n| schema | tables |\n|---|---:|\n| public | 590 |\n| audit | 3 |\nDone.")).toEqual([
+      { kind: "h", text: "Result" },
+      { kind: "p", text: "There are **590** tables,\nall in `public`." },
+      { kind: "ul", items: ["one", "two"] },
+      { kind: "ol", items: ["first", "second"] },
+      { kind: "table", head: ["schema", "tables"], rows: [["public", "590"], ["audit", "3"]] },
+      { kind: "p", text: "Done." },
+    ]);
+  });
+
+  it("a line starting with a pipe is only a table with its ruler", () => {
+    expect(blocks("| not a table")).toEqual([{ kind: "p", text: "| not a table" }]);
+  });
+
+  it("marks bold and code, and leaves an unclosed mark as text", () => {
+    expect(inline("There are **590 tables** in `socradar_local`.")).toEqual([
+      { text: "There are ", mark: null }, { text: "590 tables", mark: "b" }, { text: " in ", mark: null },
+      { text: "socradar_local", mark: "code" }, { text: ".", mark: null },
+    ]);
+    expect(inline("still **stream")).toEqual([{ text: "still **stream", mark: null }]);
   });
 });

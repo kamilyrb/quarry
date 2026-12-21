@@ -451,7 +451,7 @@ export function createMockApi(initial: Workspace = sample): Api {
           record(c.id, "SELECT count(*) FROM public.users WHERE created_at >= now() - interval '7 days'", null, null);
           history[0] = { ...history[0], source: "ask", kind: "read", rows: 1, durationMs: 4 };
         }
-        await say(`\n\n(mock answer) Signups per day for the last week:\n\n\`\`\`sql\n${query}\n\`\`\`\n\nIt only reads \`public.users\`; \`created_at\` is a timestamptz, so days follow the session time zone.`);
+        await say(`\n\n(mock answer) There were **1,284 signups** in the last week, most on \`2026-12-18\`:\n\n| day | signups |\n|---|---:|\n| 2026-12-18 | 231 |\n| 2026-12-19 | 187 |\n\nThe statement:\n\n\`\`\`sql\n${query}\n\`\`\`\n\nIt only reads \`public.users\`; \`created_at\` is a timestamptz, so days follow the session time zone.`);
       } else if (request.action === "explain") {
         await say(`(mock answer) This statement reads from the tables it names and changes nothing:\n\n\`\`\`sql\n${sql}\n\`\`\`\n\nIt returns one row per match; add a LIMIT if the table is large.`);
       } else {

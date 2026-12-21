@@ -12,7 +12,7 @@ import { opensReadOnly } from "../../safety/connection";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
 import { AskSettingsDialog } from "./AskSettingsDialog";
-import { splitAnswer } from "./answer";
+import { blocks, inline, splitAnswer } from "./answer";
 
 type Part = { kind: "text"; text: string } | { kind: "tool"; name: string; input: Record<string, unknown>; error: string | null };
 
@@ -50,6 +50,9 @@ const append = (parts: Part[], e: AskEvent): Part[] => {
   return last?.kind === "text" ? [...parts.slice(0, -1), { kind: "text", text: last.text + e.text }] : [...parts, { kind: "text", text: e.text }];
 };
 
+const WIDTH_KEY = "quarry.ask.width";
+const MIN_WIDTH = 300;
+
 interface Props {
   tabId: string;
   connection: Connection;
@@ -63,6 +66,7 @@ interface Props {
 }
 
 export function AskPanel({ tabId, connection, currentStatement, lastError, onInsert, onClose }: Props) {
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 380);
   const settings = useAsk((s) => s.settings);
   const answer = useAsk((s) => s.answers[tabId]);
   const [question, setQuestion] = useState("");
@@ -115,10 +119,21 @@ export function AskPanel({ tabId, connection, currentStatement, lastError, onIns
     }
   };
 
+  const resize = (w: number) => {
+    const next = Math.round(Math.min(Math.max(w, MIN_WIDTH), window.innerWidth * 0.7));
+    setWidth(next);
+    localStorage.setItem(WIDTH_KEY, String(next));
+  };
+
   const stop = () => { if (answer?.requestId) void api.cancelAsk(answer.requestId).catch(() => {}); };
 
   return (
-    <aside className="ask" aria-label={t("ask.title")}>
+    <aside className="ask" aria-label={t("ask.title")} style={{ width }}>
+      <div className="ask-resize" role="separator" aria-orientation="vertical" aria-label={t("ask.resize")} tabIndex={0}
+        aria-valuenow={width} aria-valuemin={MIN_WIDTH}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); e.preventDefault(); }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(window.innerWidth - e.clientX); }}
+        onKeyDown={(e) => { if (e.key === "ArrowLeft") resize(width + 24); else if (e.key === "ArrowRight") resize(width - 24); }} />
       <div className="ask-head">
         <Icon name="smart_toy" small /><b>{t("ask.title")}</b><span className="sp" />
         <button className="icon-btn" title={t("ask.settings")} aria-label={t("ask.settings")} onClick={() => setEditing(true)}><Icon name="settings" /></button>
@@ -197,12 +212,32 @@ function ToolLine({ part }: { part: Extract<Part, { kind: "tool" }> }) {
   );
 }
 
+const marked = (text: string) => inline(text).map((s, i) => s.mark === "b" ? <strong key={i}>{s.text}</strong> : s.mark === "code" ? <code key={i}>{s.text}</code> : s.text);
+
+/** Answer prose as formatted elements. Built as React nodes, never as HTML: the text comes from a model. */
+function Prose({ text }: { text: string }) {
+  return (
+    <div className="ask-prose">
+      {blocks(text).map((b, i) => b.kind === "h" ? <h4 key={i}>{marked(b.text)}</h4>
+        : b.kind === "p" ? <p key={i}>{marked(b.text)}</p>
+        : b.kind === "ul" ? <ul key={i}>{b.items.map((x, j) => <li key={j}>{marked(x)}</li>)}</ul>
+        : b.kind === "ol" ? <ol key={i}>{b.items.map((x, j) => <li key={j}>{marked(x)}</li>)}</ol>
+        : (
+          <div key={i} className="ask-table"><table>
+            <thead><tr>{b.head.map((h, j) => <th key={j}>{marked(h)}</th>)}</tr></thead>
+            <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{marked(c)}</td>)}</tr>)}</tbody>
+          </table></div>
+        ))}
+    </div>
+  );
+}
+
 /** Answer text with its SQL blocks; each block can be copied or inserted, never run from here. */
 function AnswerText({ text, onInsert }: { text: string; onInsert(sql: string): void }) {
   return (
     <>
       {splitAnswer(text).map((seg, i) => seg.sql === null
-        ? <p key={i} className="ask-text">{seg.text}</p>
+        ? <Prose key={i} text={seg.text} />
         : (
           <div key={i} className="ask-sql">
             <pre>{seg.sql}</pre>

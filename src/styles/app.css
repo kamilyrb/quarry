@@ -469,9 +469,23 @@ table.grid.fixed { table-layout: fixed; min-width: 0; }
 
 /* Ask panel beside the console (ADR-0035) */
 .console-wrap { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
-.console-wrap.with-ask { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
+.console-wrap.with-ask { grid-template-columns: minmax(0, 1fr) auto; }
 .console-wrap > .v-console { overflow: hidden; }
-.ask { display: grid; grid-template-rows: 44px auto minmax(0, 1fr) auto; min-height: 0; border-left: 1px solid var(--outline-var); background: var(--surface); }
+.ask-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; touch-action: none; }
+.ask-resize:hover, .ask-resize:focus-visible, .ask-resize:active { background: var(--primary); opacity: .5; outline: 0; }
+.ask-prose { line-height: 1.5; overflow-wrap: anywhere; }
+.ask-prose p { margin: 6px 0; white-space: pre-wrap; }
+.ask-prose h4 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+.ask-prose ul, .ask-prose ol { margin: 6px 0; padding-left: 20px; }
+.ask-prose li { margin: 2px 0; }
+.ask-prose strong { font-weight: 600; color: var(--primary); }
+.ask-prose code { font: 12px var(--mono); padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--on-surface) 9%, transparent); }
+.ask-table { overflow: auto; margin: 8px 0; border: 1px solid var(--outline-var); border-radius: 8px; }
+.ask-table table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.ask-table th, .ask-table td { padding: 5px 10px; text-align: left; border-bottom: 1px solid var(--outline-var); white-space: nowrap; }
+.ask-table th { font-weight: 600; background: color-mix(in srgb, var(--on-surface) 4%, transparent); }
+.ask-table tr:last-child td { border-bottom: 0; }
+.ask { position: relative; display: grid; grid-template-rows: 44px auto minmax(0, 1fr) auto; min-height: 0; border-left: 1px solid var(--outline-var); background: var(--surface); }
 .ask-head { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--outline-var); }
 .ask-head .sp { flex: 1; }
 .ask-dest { padding: 8px 12px; border-bottom: 1px solid var(--outline-var); font-size: 12px; display: grid; gap: 4px; background: color-mix(in srgb, var(--on-surface) 4%, transparent); }
@@ -480,7 +494,6 @@ table.grid.fixed { table-layout: fixed; min-width: 0; }
 .ask-dest small { color: var(--on-surface-var); }
 .ask-body { overflow: auto; padding: 10px 12px; font-size: 13px; min-height: 0; }
 .ask-hint { font-size: 12px; display: flex; align-items: center; gap: 6px; margin: 6px 0; }
-.ask-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; line-height: 1.5; }
 .ask-sql { margin: 8px 0; border: 1px solid var(--outline-var); border-radius: 8px; overflow: hidden; }
 .ask-sql pre { margin: 0; padding: 10px 12px; font: 12.5px/1.5 var(--mono); overflow: auto; max-height: 280px; }
 .ask-sql > div { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--outline-var); background: color-mix(in srgb, var(--on-surface) 4%, transparent); }
