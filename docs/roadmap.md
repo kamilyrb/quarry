@@ -2,7 +2,7 @@
 
 Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
 
-## Durum (2026-10-30) — yeni oturum buradan devam eder
+## Durum (2026-11-10) — yeni oturum buradan devam eder
 
 **Bitti (Faz 1'in güvenlik çekirdeği ve temel iş akışı):**
 - **İskelet:** Tauri 2 + React 19 + TS, Material 3 token'ları (`src/styles/app.css`), i18n (`src/i18n/en.json`),
@@ -69,16 +69,26 @@ Mockup: `docs/design/mockup.html`. Zorluk: 🟢 kolay · 🟡 orta · 🔴 zor.
   (satır, kolon, 32.767 karakter) hata verir, kesmez. db-safety-reviewer'dan geçti. Native uygulamada
   yüklü satırlarla denendi (native "Kaydet" dialogu dahil); "All rows" XLSX da native'de denendi.
   Bilinen risk: temp dizini dolarsa `rust_xlsxwriter` panic eder → uygulama kapanır (upstream).
-- Testler: **123 Rust** (43'ü gerçek PostgreSQL ister, yoksa atlanır) + **86 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0030). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+- **Claude Code için MCP server** (ADR-0031): ayrı stdio binary `socviewer-mcp` (`src-tauri/src/mcp.rs`, `rmcp`);
+  araçlar `list_connections` / `search_schema` / `describe_table` / `run_query`. Bağlantı başına `ai_access`
+  (off / schema / read, varsayılan off; Safety sekmesi); korumalı bağlantıda yükseltmek ad yazarak, değişiklik
+  audit log'a. MCP oturumu her zaman read-only açılır (`read_only = true` zorlanır), sorgular History'de "MCP"
+  işaretli (`history.db` `source` kolonu). Workspace'i ve keychain'i okur, yazmaz. Dosya düzenlenerek açılmasın
+  diye MCP sadece uygulamanın keychain'e yazdığı izinle (`ai-grant:<id>`: seviye + hedef + bastion) birebir eşleşen
+  bağlantıyı kullanır. db-safety-reviewer'dan geçti (dosyaya güvenme bulgusu bu izinle kapatıldı). Gerçek PostgreSQL'de testli;
+  Claude Code'a bağlanıp gerçek bir soruyla denenmedi. Kurulum: `cd src-tauri && cargo build --release --bin
+  socviewer-mcp`, sonra `claude mcp add socviewer -- <repo>/src-tauri/target/release/socviewer-mcp`.
+- Testler: **129 Rust** (44'ü gerçek PostgreSQL ister, yoksa atlanır) + **89 frontend**. Tüm ADR'ler kabul edildi
+  (0001–0031). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 1. Native uygulamada denendi (2026-10-30): yapı sekmesi, ağaç araması, ER diyagramı, komut paleti, satır tahmini,
    export (XLSX, "All rows", native "Kaydet"), grid düzenleme, sayfalama, Health. Denenmedi: kayıtlı sorgular; SSH
    tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS).
-   SSH tüneli gerçek bir bastion'la, özel CA SSL'li bir sunucuyla (ör. RDS) denenmeli.
-2. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
-3. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
+2. MCP'yi Claude Code'a bağlayıp gerçek sorularla denemek ("son 1 ayda SSL kaydı olan company'ler"); takipler
+   ADR-0031'de (History'de MCP filtresi, `.app` paketine binary, şirket sözlüğü).
+3. Faz 2 bitti (kod imzalama ve dağıtım en sona alındı, "Son" bölümü); açık kalan: client sertifikası (mTLS).
+4. Faz 3 (aşağıdaki tablo). Fikir kaynağı: `github.com/rust-dd/rsql` (MIT; aynı yığın, güvenlik
    katmanları yok) — autocomplete, export, DDL, EXPLAIN görüntüleyici için koduna bakılabilir.
 
 **Çalışma notları (yeni oturum için):**

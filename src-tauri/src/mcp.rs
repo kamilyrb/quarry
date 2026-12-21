@@ -1,0 +1,505 @@
+//! MCP server for Claude Code (ADR-0031), run as the `socviewer-mcp` binary over stdio. It reads the
+//! app's workspace and keychain but never writes them, and every query goes through the read-only
+//! session layers (ADR-0011), whatever the connection's environment. Nothing may print to stdout:
+//! that is the protocol channel.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+use crate::db::{ExecOptions, Session};
+use crate::domain::{AiAccess, AiGrant, Connection, ai_grant_key};
+use crate::error::{AppError, AppResult};
+use crate::history::History;
+use crate::secrets::{Keychain, SecretStore};
+use crate::workspace::WorkspaceStore;
+
+/// Must match `identifier` in tauri.conf.json: the app keeps its files under it.
+const IDENTIFIER: &str = "io.socradar.socviewer";
+const DEFAULT_LIMIT: usize = 100;
+const MAX_SEARCH_RESULTS: usize = 50;
+
+/// A session and the stored connection and grant it was opened for.
+type OpenSession = ((Connection, AiGrant), Arc<Session>);
+
+#[derive(Clone)]
+pub struct SocViewerMcp {
+    store: Arc<WorkspaceStore>,
+    history: Arc<History>,
+    secrets: Arc<dyn SecretStore>,
+    /// Open sessions with the connection they were opened for; a changed connection reconnects.
+    sessions: Arc<Mutex<HashMap<String, OpenSession>>>,
+    tool_router: ToolRouter<Self>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SearchArgs {
+    /// Connection id from list_connections.
+    pub connection: String,
+    /// Case-insensitive text to find in schema, table, view and column names and comments.
+    pub text: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct DescribeArgs {
+    pub connection: String,
+    pub schema: String,
+    pub table: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct QueryArgs {
+    pub connection: String,
+    /// One read-only statement (SELECT, WITH … SELECT, VALUES, TABLE, SHOW, EXPLAIN without ANALYZE).
+    pub sql: String,
+    /// Rows to return; default 100.
+    pub limit: Option<u32>,
+}
+
+#[tool_router(router = tool_router)]
+impl SocViewerMcp {
+    fn new(store: WorkspaceStore, history: History, secrets: Arc<dyn SecretStore>) -> Self {
+        Self {
+            store: Arc::new(store),
+            history: Arc::new(history),
+            secrets,
+            sessions: Arc::default(),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "PostgreSQL connections SocViewer lets you use, with their environment (local, dev, staging, prod) and access level: `schema` allows search_schema and describe_table, `read` also allows run_query."
+    )]
+    async fn list_connections(&self) -> Result<String, String> {
+        let ws = self.store.load().map_err(text)?;
+        let list: Vec<Value> = ws
+            .connections
+            .iter()
+            .filter(|c| c.ai_access != AiAccess::Off)
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "name": c.name,
+                    "env": c.env,
+                    "database": c.database,
+                    "access": c.ai_access,
+                })
+            })
+            .collect();
+        Ok(Value::Array(list).to_string())
+    }
+
+    #[tool(
+        description = "Find tables and views whose schema, name, comment or column names contain the text. Returns at most 50, with their matching columns and estimated row counts."
+    )]
+    async fn search_schema(
+        &self,
+        Parameters(args): Parameters<SearchArgs>,
+    ) -> Result<String, String> {
+        let session = self
+            .session(&args.connection, AiAccess::Schema)
+            .await
+            .map_err(text)?;
+        search(&session, &args.text)
+            .await
+            .map(|v| v.to_string())
+            .map_err(text)
+    }
+
+    #[tool(
+        description = "Columns (type, nullability, default, comment), constraints, indexes, foreign keys pointing to the table, triggers and a generated DDL of one table or view."
+    )]
+    async fn describe_table(
+        &self,
+        Parameters(args): Parameters<DescribeArgs>,
+    ) -> Result<String, String> {
+        let session = self
+            .session(&args.connection, AiAccess::Schema)
+            .await
+            .map_err(text)?;
+        let tree = session.schema_tree().await.map_err(text)?;
+        let relation = tree
+            .relations
+            .iter()
+            .find(|r| r.schema == args.schema && r.name == args.table)
+            .ok_or_else(|| format!("no table or view {}.{}", args.schema, args.table))?;
+        let details = session.relation_details(relation.oid).await.map_err(text)?;
+        serde_json::to_string(&details).map_err(|e| e.to_string())
+    }
+
+    #[tool(
+        description = "Run one read-only SQL statement. The session is always read-only, whatever the environment: writes, DDL, locks and volatile functions are refused. Returns columns, rows and whether the result was cut at the limit."
+    )]
+    async fn run_query(&self, Parameters(args): Parameters<QueryArgs>) -> Result<String, String> {
+        let session = self
+            .session(&args.connection, AiAccess::Read)
+            .await
+            .map_err(text)?;
+        let limit = args.limit.map_or(DEFAULT_LIMIT, |n| n as usize);
+        let opts = ExecOptions {
+            limit: Some(limit),
+            ..Default::default()
+        };
+        let result = session.execute_with(&args.sql, opts).await;
+        self.history
+            .record_quietly(session.connection(), &args.sql, &result);
+        let r = result.map_err(text)?;
+        Ok(json!({
+            "columns": r.columns.iter().map(|c| json!({"name": c.name, "type": c.type_name})).collect::<Vec<_>>(),
+            "rows": r.rows,
+            "rowCount": r.rows.len(),
+            "truncated": r.truncated,
+        })
+        .to_string())
+    }
+}
+
+impl SocViewerMcp {
+    /// The connection's session, if its stored access level allows `needed`. Always read-only.
+    async fn session(&self, id: &str, needed: AiAccess) -> AppResult<Arc<Session>> {
+        // Read again on every call: a level lowered in the app applies at once.
+        let conn = self.store.connection(id)?;
+        if conn.ai_access < needed {
+            return Err(AppError::Invalid(format!(
+                "SocViewer does not allow this for '{}' (AI access: {}); it can be changed in the connection's settings",
+                conn.name,
+                serde_json::to_value(conn.ai_access)?
+                    .as_str()
+                    .unwrap_or_default()
+            )));
+        }
+        // The file can be edited by anything running as the user, Claude Code included: only what
+        // the app granted in the keychain counts, so a raised level, another host or another bastion
+        // is refused and the password never goes to a server the app did not save.
+        let ssh = self.store.inherited_ssh(&conn.group)?;
+        let grant = conn.ai_grant(ssh.as_deref());
+        let granted = self
+            .secrets
+            .get(&ai_grant_key(id))?
+            .and_then(|s| serde_json::from_str::<AiGrant>(&s).ok());
+        if granted.as_ref() != Some(&grant) {
+            return Err(AppError::Invalid(format!(
+                "'{}' is not granted to Claude Code as it is now; open its settings in SocViewer and save it",
+                conn.name
+            )));
+        }
+        let key = (conn.clone(), grant);
+        if let Some((opened_for, s)) = self.sessions.lock().await.get(id)
+            && *opened_for == key
+        {
+            return Ok(s.clone());
+        }
+        let password = self.secrets.get(id)?.ok_or_else(|| {
+            AppError::Invalid(format!(
+                "no saved password for '{}'; connect once in SocViewer",
+                conn.name
+            ))
+        })?;
+        // Read-only even for local and dev connections: the MCP server never writes (ADR-0031).
+        let read_only = Connection {
+            read_only: true,
+            ..conn
+        };
+        // Connected without holding the lock: a slow host does not stall the other tools.
+        let session =
+            Arc::new(Session::connect_via(&read_only, Some(&password), ssh.as_deref()).await?);
+        self.sessions
+            .lock()
+            .await
+            .insert(id.to_string(), (key, session.clone()));
+        Ok(session)
+    }
+}
+
+async fn search(session: &Session, text: &str) -> AppResult<Value> {
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Err(AppError::Invalid("give some text to search for".into()));
+    }
+    let hit = |s: &str| s.to_lowercase().contains(&needle);
+    let tree = session.schema_tree().await?;
+    let mut found = Vec::new();
+    for schema in &tree.schemas {
+        let graph = session.schema_graph(schema).await?;
+        for table in &graph.tables {
+            let relation = tree.relations.iter().find(|r| r.oid == table.oid);
+            let comment = relation.and_then(|r| r.comment.as_deref());
+            let columns: Vec<&str> = table
+                .columns
+                .iter()
+                .filter(|c| hit(&c.name))
+                .map(|c| c.name.as_str())
+                .collect();
+            if hit(schema) || hit(&table.name) || comment.is_some_and(hit) || !columns.is_empty() {
+                found.push(json!({
+                    "schema": schema,
+                    "table": table.name,
+                    "kind": table.kind,
+                    "estimatedRows": relation.and_then(|r| r.estimated_rows),
+                    "comment": comment,
+                    "matchingColumns": columns,
+                }));
+                if found.len() == MAX_SEARCH_RESULTS {
+                    return Ok(json!({"results": found, "more": true}));
+                }
+            }
+        }
+    }
+    Ok(json!({"results": found, "more": false}))
+}
+
+fn text(e: AppError) -> String {
+    e.to_string()
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for SocViewerMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("socviewer", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "Read-only access to the PostgreSQL databases set up in SocViewer. Start with \
+             list_connections, find tables with search_schema, check columns and joins with \
+             describe_table, then run_query. Mind the env of each connection: prod is production \
+             data. Show the user the SQL you ran.",
+            )
+    }
+}
+
+/// The app's own folders, as Tauri resolves them (`app_config_dir`, `app_data_dir`).
+fn app_dirs() -> AppResult<(PathBuf, PathBuf)> {
+    let missing = || AppError::Invalid("no user config folder on this system".into());
+    Ok((
+        dirs::config_dir().ok_or_else(missing)?.join(IDENTIFIER),
+        dirs::data_dir().ok_or_else(missing)?.join(IDENTIFIER),
+    ))
+}
+
+/// Serves MCP on stdin / stdout until the client closes it.
+pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+    let (config, data) = app_dirs()?;
+    let server = SocViewerMcp::new(
+        WorkspaceStore::new(&config),
+        History::for_mcp(&data),
+        Arc::new(Keychain),
+    )
+    .serve(rmcp::transport::stdio())
+    .await?;
+    server.waiting().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Environment, Group};
+
+    #[test]
+    fn identifier_matches_the_app() {
+        let conf: Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        assert_eq!(conf["identifier"], IDENTIFIER);
+    }
+
+    /// Read-only for the MCP server; the test fills it the way the app's saves would.
+    #[derive(Default)]
+    struct Memory(std::sync::Mutex<HashMap<String, String>>);
+    impl SecretStore for Memory {
+        fn get(&self, key: &str) -> AppResult<Option<String>> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+        fn set(&self, _: &str, _: &str) -> AppResult<()> {
+            unreachable!("the MCP server never stores secrets")
+        }
+        fn delete(&self, _: &str) -> AppResult<()> {
+            unreachable!("the MCP server never deletes secrets")
+        }
+    }
+    impl Memory {
+        fn put(&self, key: String, value: String) {
+            self.0.lock().unwrap().insert(key, value);
+        }
+        /// What saving `conn` in the app stores: its password and its grant.
+        fn granted(&self, conn: &Connection, password: &str) {
+            self.put(conn.id.clone(), password.into());
+            self.put(
+                ai_grant_key(&conn.id),
+                serde_json::to_string(&conn.ai_grant(None)).unwrap(),
+            );
+        }
+    }
+
+    fn query(connection: &str, sql: &str) -> Parameters<QueryArgs> {
+        Parameters(QueryArgs {
+            connection: connection.into(),
+            sql: sql.into(),
+            limit: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn tools_follow_the_access_level_and_never_write() {
+        let Some((base, password)) = crate::db::tests::target() else {
+            eprintln!("SOCVIEWER_TEST_PG not set, skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("socviewer-mcp-{}", uuid::Uuid::new_v4()));
+        let store = WorkspaceStore::new(&dir);
+        store
+            .upsert_group(Group {
+                id: "g".into(),
+                name: "G".into(),
+                icon: "folder".into(),
+                parent: None,
+                ssh_host: None,
+            })
+            .unwrap();
+        let with = |id: &str, env, ai_access| Connection {
+            id: id.into(),
+            name: id.into(),
+            env,
+            ai_access,
+            ..base.clone()
+        };
+        let secrets = Arc::new(Memory::default());
+        let prod = with("prod", Environment::Prod, AiAccess::Read);
+        store
+            .confirm_connection_change(prod.clone(), "prod")
+            .unwrap();
+        secrets.granted(&prod, &password);
+        // A read-write dev connection: the MCP session is read-only anyway.
+        for conn in [
+            with("dev", Environment::Dev, AiAccess::Read),
+            with("schema", Environment::Dev, AiAccess::Schema),
+            with("off", Environment::Dev, AiAccess::Off),
+            with("ungranted", Environment::Dev, AiAccess::Read),
+        ] {
+            store.upsert_connection(conn.clone()).unwrap();
+            if conn.id != "ungranted" {
+                secrets.granted(&conn, &password);
+            }
+        }
+        let mcp = SocViewerMcp::new(
+            WorkspaceStore::new(&dir),
+            History::for_mcp(&dir),
+            secrets.clone(),
+        );
+
+        let listed: Vec<Value> =
+            serde_json::from_str(&mcp.list_connections().await.unwrap()).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(
+            ids,
+            ["prod", "dev", "schema", "ungranted"],
+            "off is not listed"
+        );
+
+        let found: Value = serde_json::from_str(
+            &mcp.search_schema(Parameters(SearchArgs {
+                connection: "schema".into(),
+                text: "USERS".into(),
+            }))
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            found["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["schema"] == "public" && r["table"] == "users"),
+            "{found}"
+        );
+        let described = mcp
+            .describe_table(Parameters(DescribeArgs {
+                connection: "schema".into(),
+                schema: "public".into(),
+                table: "users".into(),
+            }))
+            .await
+            .unwrap();
+        assert!(described.contains("\"columns\""));
+
+        let rows: Value = serde_json::from_str(
+            &mcp.run_query(query("prod", "SELECT count(*) AS n FROM public.users"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rows["rows"][0][0], json!("2500"));
+        let cut: Value = serde_json::from_str(
+            &mcp.run_query(Parameters(QueryArgs {
+                limit: Some(3),
+                ..query("dev", "SELECT g FROM generate_series(1, 10) g").0
+            }))
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (cut["rowCount"].clone(), cut["truncated"].clone()),
+            (json!(3), json!(true))
+        );
+
+        for (conn, sql) in [
+            ("dev", "CREATE TABLE socviewer_mcp_x (a int)"),
+            ("dev", "DELETE FROM public.users"),
+            ("dev", "SELECT nextval('socviewer_mcp_missing')"),
+            ("dev", "SET default_transaction_read_only = off"),
+            ("prod", "SELECT 1; DELETE FROM public.users"),
+            ("schema", "SELECT 1"),
+            ("off", "SELECT 1"),
+            ("missing", "SELECT 1"),
+            ("ungranted", "SELECT 1"),
+        ] {
+            assert!(
+                mcp.run_query(query(conn, sql)).await.is_err(),
+                "{conn}: {sql}"
+            );
+        }
+        assert!(
+            mcp.search_schema(Parameters(SearchArgs {
+                connection: "off".into(),
+                text: "users".into(),
+            }))
+            .await
+            .is_err()
+        );
+        // A level lowered in the app applies to the next call, without a restart.
+        store
+            .upsert_connection(with("dev", Environment::Dev, AiAccess::Schema))
+            .unwrap();
+        assert!(mcp.run_query(query("dev", "SELECT 1")).await.is_err());
+        // Editing the file behind the app's back (as Claude Code could) is refused: a raised level,
+        // or the same id pointed at another server with the stored password.
+        let raised = with("schema", Environment::Dev, AiAccess::Read);
+        store.upsert_connection(raised).unwrap();
+        assert!(mcp.run_query(query("schema", "SELECT 1")).await.is_err());
+        let moved = Connection {
+            port: base.port + 1,
+            ..prod.clone()
+        };
+        let mut ws = store.load().unwrap();
+        *ws.connections.iter_mut().find(|c| c.id == "prod").unwrap() = moved;
+        store.save(&ws).unwrap();
+        let err = mcp.run_query(query("prod", "SELECT 1")).await.unwrap_err();
+        assert!(err.contains("not granted"), "{err}");
+
+        let history = History::new(&dir).list(None, None, None, None).unwrap();
+        assert!(!history.is_empty() && history.iter().all(|e| e.source == "mcp"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

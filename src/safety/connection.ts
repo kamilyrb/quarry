@@ -1,10 +1,16 @@
 // Frontend copy of the connection-change rules in src-tauri/src/domain.rs (ADR-0011). The backend
 // enforces them; the UI uses them to ask for the typed confirmation before saving.
-import type { Connection, Environment, Group } from "../api/types";
+import { AI_ACCESS, type Connection, type Environment, type Group } from "../api/types";
 
 export const opensReadOnly = (c: Pick<Connection, "env" | "readOnly">) => c.env === "prod" || c.readOnly;
 
-export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database" | "ca-cert";
+export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database" | "ca-cert" | "ai-access";
+
+const isProtected = (c: Connection) => c.env === "prod" || opensReadOnly(c);
+const aiRank = (c: Connection) => AI_ACCESS.indexOf(c.aiAccess ?? "off");
+
+/** A new protected connection that already gives AI access needs its name typed (ADR-0031). */
+export const creationNeedsConfirmation = (c: Connection) => isProtected(c) && aiRank(c) > 0;
 
 /** What saving `to` over `from` changes that needs a typed confirmation (empty = save freely). */
 export function protectedChanges(from: Connection, to: Connection): ProtectedChange[] {
@@ -16,6 +22,9 @@ export function protectedChanges(from: Connection, to: Connection): ProtectedCha
     // A different trusted CA decides who may receive the password (ADR-0029).
     if ((from.caCert ?? null) !== (to.caCert ?? null)) out.push("ca-cert");
   }
+  // More AI access on a protected connection, or one with AI access becoming protected, lets more
+  // data reach a model (ADR-0031).
+  if (aiRank(to) > 0 && isProtected(to) && (aiRank(to) > aiRank(from) || !isProtected(from))) out.push("ai-access");
   return out;
 }
 

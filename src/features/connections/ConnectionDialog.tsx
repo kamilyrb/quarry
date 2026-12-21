@@ -2,11 +2,11 @@
 // is always read-only, prod-looking hosts suggest prod) and ADR-0011 (protected changes need the
 // connection's name typed; remote hosts need TLS).
 import { useRef, useState } from "react";
-import { api, ENVIRONMENTS, type ApiError, type Connection, type Environment, type SessionInfo } from "../../api";
+import { AI_ACCESS, api, ENVIRONMENTS, type AiAccess, type ApiError, type Connection, type Environment, type SessionInfo } from "../../api";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
-import { groupTree, opensReadOnly, protectedChanges, suggestedEnv, type ProtectedChange } from "../../safety/connection";
+import { creationNeedsConfirmation, groupTree, opensReadOnly, protectedChanges, suggestedEnv, type ProtectedChange } from "../../safety/connection";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
 import { DeleteConnection } from "./DeleteConnection";
@@ -29,6 +29,7 @@ interface Draft {
   user: string;
   readOnly: boolean;
   caCert: string;
+  aiAccess: AiAccess;
 }
 
 type TestState = { kind: "idle" } | { kind: "running" } | { kind: "ok"; info: SessionInfo } | { kind: "error"; message: string };
@@ -37,8 +38,8 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   const { workspace, setWorkspace, closeDialog, showSnack, revealGroup, selectConnection } = useApp();
   const existing = id ? workspace.connections.find((c) => c.id === id) ?? null : null;
   const [draft, setDraft] = useState<Draft>(() => existing
-    ? { ...existing, port: String(existing.port), caCert: existing.caCert ?? "" }
-    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false, caCert: "" });
+    ? { ...existing, port: String(existing.port), caCert: existing.caCert ?? "", aiAccess: existing.aiAccess ?? "off" }
+    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false, caCert: "", aiAccess: "off" });
   // Uncontrolled, so the password never appears as a DOM attribute; read through the ref.
   const passwordRef = useRef<HTMLInputElement>(null);
   const password = () => passwordRef.current?.value || null;
@@ -96,7 +97,11 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     // Prod is always read-only; the stored flag only matters for other environments.
     readOnly: draft.env === "prod" ? false : draft.readOnly,
     caCert: draft.caCert.trim() || null,
+    aiAccess: draft.aiAccess,
   });
+  // A new connection has nothing to compare with: only giving a protected one AI access needs the name.
+  const changesFor = (conn: Connection): ProtectedChange[] =>
+    existing ? protectedChanges(existing, conn) : creationNeedsConfirmation(conn) ? ["ai-access"] : [];
 
   const persist = async (conn: Connection, confirmation: string | null, pw: string | null) => {
     setSaving(true);
@@ -122,9 +127,9 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
       // Part of the save may have happened (e.g. the connection was stored, the keychain was locked):
       // never keep showing settings that are no longer true.
       api.getWorkspace().then(setWorkspace, () => {});
-      if (err.code === "confirmation_required" && confirmation === null && existing) {
+      if (err.code === "confirmation_required" && confirmation === null) {
         // The backend is the authority; ask even if the local rule did not.
-        setConfirm({ conn, changes: protectedChanges(existing, conn), password: pw });
+        setConfirm({ conn, changes: changesFor(conn), password: pw });
       } else {
         setError(err.message ?? String(e));
       }
@@ -135,7 +140,7 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     const conn = toConnection();
     // Read now: the confirm step replaces this form (and its password field).
     const pw = password();
-    const changes = existing ? protectedChanges(existing, conn) : [];
+    const changes = changesFor(conn);
     if (changes.length) setConfirm({ conn, changes, password: pw });
     else void persist(conn, null, pw);
   };
@@ -150,8 +155,8 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   };
 
   if (deleting && existing) return <DeleteConnection connection={existing} onCancel={() => setDeleting(false)} />;
-  if (confirm && existing) {
-    return <ConfirmChange existing={existing} changes={confirm.changes} saving={saving} error={error}
+  if (confirm) {
+    return <ConfirmChange existing={existing ?? confirm.conn} changes={confirm.changes} saving={saving} error={error}
       onCancel={() => { setConfirm(null); setError(null); }} onConfirm={(typed) => persist(confirm.conn, typed, confirm.password)} />;
   }
 
@@ -249,6 +254,18 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
           <button className="linkish" onClick={() => setShowRoleSql((v) => !v)}>{t(showRoleSql ? "conn.role.hide" : "conn.role.show")}</button>
         </div></div>
         {showRoleSql && <pre>{READ_ONLY_ROLE_SQL}</pre>}
+        <div className="set" style={{ padding: "12px 0 4px" }}>
+          <div className="row">{t("conn.ai")}<span className="sp" />
+            <div className="seg" role="radiogroup" aria-label={t("conn.ai")}>
+              {AI_ACCESS.map((a) => (
+                <button key={a} role="radio" aria-checked={draft.aiAccess === a} className={draft.aiAccess === a ? "on" : ""}
+                  onClick={() => set("aiAccess", a)}>{t(`conn.ai.${a}` as MessageKey)}</button>
+              ))}
+            </div>
+          </div>
+          <small>{t(`conn.ai.${draft.aiAccess}.help` as MessageKey)}</small>
+        </div>
+        {draft.aiAccess === "read" && <div className={`note-box ${prod ? "warn" : ""}`}><Icon name="smart_toy" /><div>{t(prod ? "conn.ai.prodNote" : "conn.ai.readNote")}</div></div>}
       </div>
 
       <TestResult state={test} />

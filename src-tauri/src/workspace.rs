@@ -83,7 +83,15 @@ impl WorkspaceStore {
                 }
                 *existing = conn;
             }
-            None => ws.connections.push(conn),
+            None => {
+                if conn.creation_needs_confirmation() && confirmation != Some(conn.name.as_str()) {
+                    return Err(AppError::ConfirmationRequired(format!(
+                        "giving AI access to '{}' needs a typed confirmation of its name",
+                        conn.name
+                    )));
+                }
+                ws.connections.push(conn)
+            }
         }
         self.save(&ws)?;
         Ok(ws)
@@ -256,6 +264,7 @@ mod tests {
             user: "u".into(),
             read_only: false,
             ca_cert: None,
+            ai_access: Default::default(),
         }
     }
 
@@ -281,6 +290,23 @@ mod tests {
         let ws = store.upsert_connection(conn("prod-eu", "eu")).unwrap();
         assert_eq!(store.load().unwrap(), ws);
         assert_eq!(ws.groups.len(), 2);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_prod_connection_with_ai_access_needs_its_name() {
+        let (store, dir) = temp_store();
+        store.upsert_group(group("g", None)).unwrap();
+        let prod = Connection {
+            env: Environment::Prod,
+            ai_access: crate::domain::AiAccess::Read,
+            ..conn("payments", "g")
+        };
+        assert!(matches!(
+            store.upsert_connection(prod.clone()),
+            Err(AppError::ConfirmationRequired(_))
+        ));
+        store.confirm_connection_change(prod, "payments").unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 

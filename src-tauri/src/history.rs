@@ -71,11 +71,14 @@ pub struct HistoryEntry {
     pub duration_ms: Option<i64>,
     /// Consecutive identical runs are folded into one entry (e.g. "fetch more").
     pub runs: i64,
+    /// `console`, or `mcp` for queries the MCP server ran (ADR-0031).
+    pub source: String,
 }
 
 pub struct History {
     path: PathBuf,
     db: Mutex<Option<rusqlite::Connection>>,
+    source: &'static str,
 }
 
 const SCHEMA: &str = "
@@ -154,6 +157,15 @@ impl History {
         Self {
             path: dir.join(FILE_NAME),
             db: Mutex::new(None),
+            source: "console",
+        }
+    }
+
+    /// The same file, with every entry marked as run by the MCP server (ADR-0031).
+    pub fn for_mcp(dir: &Path) -> Self {
+        Self {
+            source: "mcp",
+            ..Self::new(dir)
         }
     }
 
@@ -192,7 +204,23 @@ impl History {
         let db = rusqlite::Connection::open(&self.path)?;
         // Deleted and pruned entries are overwritten, not left in free pages.
         db.execute_batch("PRAGMA secure_delete = ON;")?;
+        // The app and the MCP server may write at the same time (ADR-0031).
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
+        let has_source: bool = db.query_row(
+            "SELECT count(*) > 0 FROM pragma_table_info('query_history') WHERE name = 'source'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_source {
+            match db.execute_batch(
+                "ALTER TABLE query_history ADD COLUMN source TEXT NOT NULL DEFAULT 'console'",
+            ) {
+                // The app and the MCP server opened an old file at the same moment.
+                Err(e) if e.to_string().contains("duplicate column") => {}
+                other => other?,
+            }
+        }
         Ok(db)
     }
 
@@ -281,18 +309,25 @@ impl History {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
         self.with_db(|db| {
-            let tx = db.transaction()?;
+            // Immediate: a deferred read-then-write would fail at once (no busy wait) while the other
+            // process writes, and the entry would be lost.
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             // The same statement again on the same connection updates the newest entry.
-            let last: Option<(i64, String, Option<String>, bool)> = tx
+            let last: Option<(i64, String, Option<String>, bool, String)> = tx
                 .query_row(
-                    "SELECT id, connection_id, sql, masked FROM query_history
+                    "SELECT id, connection_id, sql, masked, source FROM query_history
                      ORDER BY id DESC LIMIT 1",
                     [],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()?;
-            let repeat = last.and_then(|(id, c, prev, m)| {
-                (c == conn.id && m == masked && prev.is_some() && prev == stored).then_some(id)
+            let repeat = last.and_then(|(id, c, prev, m, source)| {
+                (c == conn.id
+                    && m == masked
+                    && source == self.source
+                    && prev.is_some()
+                    && prev == stored)
+                    .then_some(id)
             });
             if let Some(id) = repeat {
                 tx.execute(
@@ -315,8 +350,8 @@ impl History {
                 tx.execute(
                     "INSERT INTO query_history (at, connection_id, connection_name, env, database,
                          sql, masked, truncated, kind, outcome, error_code, sqlstate, error, rows,
-                         duration_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                         duration_ms, source)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         at,
                         conn.id,
@@ -332,7 +367,8 @@ impl History {
                         sqlstate,
                         error,
                         rows,
-                        duration_ms
+                        duration_ms,
+                        self.source
                     ],
                 )?;
                 tx.execute(
@@ -394,7 +430,8 @@ impl History {
         self.with_db(|db| {
             let mut stmt = db.prepare(
                 "SELECT id, at, connection_id, connection_name, env, database, sql, masked,
-                        truncated, kind, outcome, error_code, sqlstate, error, rows, duration_ms, runs
+                        truncated, kind, outcome, error_code, sqlstate, error, rows, duration_ms, runs,
+                        source
                  FROM query_history
                  WHERE (?1 IS NULL OR sql LIKE ?1 ESCAPE '\\' OR connection_name LIKE ?1 ESCAPE '\\')
                    AND (?2 IS NULL OR connection_id = ?2)
@@ -421,6 +458,7 @@ impl History {
                     rows: r.get(14)?,
                     duration_ms: r.get(15)?,
                     runs: r.get(16)?,
+                    source: r.get(17)?,
                 })
             })?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
