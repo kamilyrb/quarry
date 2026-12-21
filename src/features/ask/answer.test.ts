@@ -45,3 +45,13 @@ describe("answer formatting", () => {
     expect(inline("still **stream")).toEqual([{ text: "still **stream", mark: null }]);
   });
 });
+
+describe("highlightSql", () => {
+  it("keeps the text and marks keywords, strings and numbers", async () => {
+    const { highlightSql } = await import("../console/SqlEditor");
+    const nodes = highlightSql("SELECT 'a', 1\nFROM t -- c") as (string | { props: { className: string; children: string } })[];
+    expect(nodes.map((n) => typeof n === "string" ? n : n.props.children).join("")).toBe("SELECT 'a', 1\nFROM t -- c");
+    const classes = Object.fromEntries(nodes.filter((n) => typeof n !== "string").map((n) => [(n as { props: { children: string } }).props.children, (n as { props: { className: string } }).props.className]));
+    expect(classes).toMatchObject({ SELECT: "k", "'a'": "s", "1": "n", FROM: "k", "-- c": "c" });
+  });
+});

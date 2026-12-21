@@ -225,14 +225,14 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
   };
 
   /**
-   * Schema completion from what the explorer has loaded. Typing fetches the schema or a table's
-   * columns only while the connection is open; asking for the list (Ctrl-Space) connects, the
-   * same way expanding the connection in the explorer does.
+   * Schema completion. The first completion in a console loads the connection's schema, the same
+   * way expanding it in the explorer does (and with the same read-only rules). A schema that failed
+   * to load is only tried again when the list is asked for (Ctrl-Space), not on every keystroke.
    */
   const complete = async (doc: string, pos: number, explicit: boolean) => {
     const app = useApp.getState;
-    const connected = explicit || !!app().sessions[connection.id];
-    if (!app().schemas[connection.id] && connected) await app().loadSchema(connection.id);
+    const state = app().schemas[connection.id]?.status;
+    if (!state || (explicit && state === "error")) await app().loadSchema(connection.id);
     const tree = app().schemas[connection.id];
     if (tree?.status !== "ready") return null;
     const columnsOf = (r: { oid: number }) => {
@@ -240,7 +240,7 @@ export function Console({ tab, connection }: { tab: ConsoleTab; connection: Conn
       return c?.status === "ready" ? c.data : undefined;
     };
     const first = suggest(doc, pos, tree.data, columnsOf, explicit);
-    if (!first?.need.length || !connected) return first;
+    if (!first?.need.length) return first;
     await Promise.all(first.need.slice(0, 8).map((r) => app().loadColumns(connection.id, r.oid)));
     return suggest(doc, pos, tree.data, columnsOf, explicit);
   };

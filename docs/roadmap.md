@@ -111,8 +111,9 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   görür: `schema` seviyesindeki aramalar görünmez.
 - Geliştirme derlemeleri `QUARRY_SIGN_IDENTITY` verilince imzalanır (ADR-0037), keychain bir kez sorar.
 - **Editörde şema tamamlama:** yazarken tablo, view, şema, fonksiyon ve sorgudaki tabloların kolonları (alias ile de)
-  açılır listede. Yazmak veritabanına bağlanmaz (yalnızca açık oturumda eksik kolonları çeker); Ctrl-Space,
-  Explorer'da bağlantıyı açmak gibi, bağlanıp şemayı yükler. Hayalet metin Faz 3'te bekliyor.
+  açılır listede. Konsoldaki ilk tamamlama, Explorer'da bağlantıyı açmak gibi, bağlanıp şemayı yükler (aynı
+  read-only kurallarıyla); yüklenemeyen şema yalnızca Ctrl-Space ile yeniden denenir. Ask cevaplarındaki SQL
+  kutuları editörün renkleriyle boyanır. Hayalet metin Faz 3'te bekliyor.
 - Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **100 frontend**. Tüm ADR'ler kabul edildi
   (0001–0037). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 

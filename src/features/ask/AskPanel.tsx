@@ -11,6 +11,7 @@ import { t, type MessageKey } from "../../i18n";
 import { opensReadOnly } from "../../safety/connection";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
+import { highlightSql } from "../console/SqlEditor";
 import { AskSettingsDialog } from "./AskSettingsDialog";
 import { blocks, inline, splitAnswer } from "./answer";
 
@@ -240,7 +241,7 @@ function AnswerText({ text, onInsert }: { text: string; onInsert(sql: string): v
         ? <Prose key={i} text={seg.text} />
         : (
           <div key={i} className="ask-sql">
-            <pre>{seg.sql}</pre>
+            <pre>{highlightSql(seg.sql)}</pre>
             <div>
               <button className="chip" onClick={() => onInsert(seg.sql!)}><Icon name="input" />{t("ask.insert")}</button>
               <button className="chip" onClick={() => void copyText(seg.sql!).then(() => useApp.getState().showSnack("content_copy", t("ask.copied")))}>

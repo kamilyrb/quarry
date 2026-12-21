@@ -8,8 +8,8 @@ import { EditorState, StateEffect, StateField, type Extension } from "@codemirro
 import {
   Decoration, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder,
 } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { highlightCode, tagHighlighter, tags } from "@lezer/highlight";
+import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactNode } from "react";
 import type { Suggestions } from "./complete";
 
 const highlight = HighlightStyle.define([
@@ -19,6 +19,24 @@ const highlight = HighlightStyle.define([
   { tag: [tags.function(tags.variableName), tags.typeName, tags.standard(tags.name)], color: "var(--syn-fn)" },
   { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--syn-com)", fontStyle: "italic" },
 ]);
+
+// The same colours for SQL shown outside an editor (app.css: .k .s .n .f .c).
+const staticHighlight = tagHighlighter([
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], class: "k" },
+  { tag: [tags.string, tags.special(tags.string)], class: "s" },
+  { tag: [tags.number, tags.bool, tags.null], class: "n" },
+  { tag: [tags.function(tags.variableName), tags.typeName, tags.standard(tags.name)], class: "f" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], class: "c" },
+]);
+
+/** Read-only SQL with the editor's syntax colours, as React nodes for a `<pre>`. */
+export function highlightSql(code: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  highlightCode(code, PostgreSQL.language.parser.parse(code), staticHighlight,
+    (text, cls) => out.push(cls ? <span key={out.length} className={cls}>{text}</span> : text),
+    () => out.push("\n"));
+  return out;
+}
 
 const theme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "transparent", color: "var(--on-surface)", fontSize: "13px" },
