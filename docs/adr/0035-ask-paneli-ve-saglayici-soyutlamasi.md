@@ -99,3 +99,10 @@ Açık kalanlar (kabul edildi, takip):
 - `read_only` bayrağı AI izninin mührüne dahil değildir: prod olmayan read-only bir bağlantıda dosya düzenlenerek
   sağlayıcı onayı atlanabilir (prod'da atlanamaz, ortam mühürlüdür).
 - Gerçek keychain, gerçek Claude API ve https uç noktanın proxy arkasındaki davranışı denenmedi.
+
+## Not (2026-12-21): Read seviyesinde cevap sonuçtur
+
+Native denemede panel "kaç tablo var?" sorusuna sayı yerine SQL verdi. Sistem prompt'u değişti: bağlantının AI
+erişimi `read` ise model veriyle ilgili soruyu salt okunur sorguyu kendi çalıştırarak cevaplar ve çalıştırdığı
+ifadeyi gösterir; `schema` ise eskisi gibi yalnızca SQL verir. Güvenlik davranışı değişmedi: sorgu aracı `read`
+seviyesinde zaten vardı (ADR-0034), cevaptaki SQL'i uygulama yine çalıştırmaz. Düğme "Generate SQL" yerine "Ask".

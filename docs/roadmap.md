@@ -90,7 +90,7 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   2026-11-10'da yazıldı, 2026-12-15'te driver soyutlamasının üstüne taşındı (izin artık motoru da içerir);
   Claude Code'a bağlanıp gerçek bir soruyla denenmedi. Kurulum: `cd src-tauri && cargo build --release --bin
   quarry-mcp`, sonra `claude mcp add quarry -- <repo>/src-tauri/target/release/quarry-mcp`.
-- **Ask paneli** (ADR-0035): konsolun yanında panel (`src/features/ask/`): Generate SQL / Explain SQL / Fix error,
+- **Ask paneli** (ADR-0035): konsolun yanında panel (`src/features/ask/`): Ask / Explain SQL / Fix error (Read seviyesinde model salt okunur sorguyu kendi çalıştırıp sonucu yazar, çalıştırdığı SQL'i gösterir; Schema seviyesinde yalnızca SQL verir),
   akan cevap, SQL blokları için "Insert into editor" (SQL'i hiçbir zaman kendi çalıştırmaz). Backend
   `src-tauri/src/ask.rs`: küçük `Provider` arayüzü, tek uygulama Claude Messages API (`ask/anthropic.rs`,
   varsayılan model `claude-opus-5-5`, model ve uç nokta ayarlanabilir). Araç döngüsü Rust'ta ve MCP ile aynı
