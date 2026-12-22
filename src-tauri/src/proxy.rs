@@ -217,7 +217,15 @@ impl Proxy {
     pub fn describe(&self) -> Option<String> {
         let out = self.output.lock().unwrap_or_else(|e| e.into_inner());
         let line = out.trim().lines().last()?.trim();
-        let mut msg: String = line.chars().take(MESSAGE_MAX).collect();
+        // The cause is at the end of the line ("...: googleapi: Error 403: ..."): keep the tail.
+        let skip = line.chars().count().saturating_sub(MESSAGE_MAX);
+        let mut msg: String = line.chars().skip(skip).collect();
+        if skip > 0 {
+            msg.insert(0, '…');
+        }
+        if msg.contains("Error 403") {
+            msg.push_str(" The Google account the proxy uses may not open this instance. If GOOGLE_APPLICATION_CREDENTIALS is set, the proxy uses that account instead of your own sign-in.");
+        }
         if msg.contains("could not find default credentials") || msg.contains("invalid_grant") {
             msg.push_str(" Sign in with `gcloud auth application-default login` in a terminal.");
         }
