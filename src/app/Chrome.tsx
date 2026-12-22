@@ -103,8 +103,8 @@ export function StatusBar() {
       <span><Icon name={ro ? "lock" : isUnlocked(c, unlocks) ? "lock_open" : "edit"} />
         {ro ? t("status.readOnly") : isUnlocked(c, unlocks) ? t("status.unlocked") : t("mode.readWrite")}</span>
       <span><Icon name="folder" />{groupPath(workspace.groups, c.group)}</span>
-      <span title={tunnel ? t("status.tunnelHelp", { bastion: tunnel }) : undefined}><Icon name="dns" />{c.host}:{c.port}
-        {tunnel ? ` · ${t("status.viaTunnel", { bastion: tunnel })}` : ssh ? ` · ${t("status.tunnelNext", { bastion: ssh })}` : ""}</span>
+      <span title={tunnel ? t("status.tunnelHelp", { bastion: tunnel }) : undefined}><Icon name="dns" />{c.proxy ? c.host : `${c.host}:${c.port}`}
+        {c.proxy ? ` · ${t(`status.viaProxy.${c.proxy.kind}` as MessageKey)}` : tunnel ? ` · ${t("status.viaTunnel", { bastion: tunnel })}` : ssh ? ` · ${t("status.tunnelNext", { bastion: ssh })}` : ""}</span>
       <span><Icon name="person" />{c.user}</span>
       <span className="sp" />
       <span><Icon name="key" />{t("status.keychain")}</span>

@@ -1,10 +1,10 @@
 // Frontend copy of the connection-change rules in src-tauri/src/domain.rs (ADR-0011). The backend
 // enforces them; the UI uses them to ask for the typed confirmation before saving.
-import { AI_ACCESS, type Connection, type Environment, type Group } from "../api/types";
+import { AI_ACCESS, type Connection, type Environment, type Group, type ProxyKind } from "../api/types";
 
 export const opensReadOnly = (c: Pick<Connection, "env" | "readOnly">) => c.env === "prod" || c.readOnly;
 
-export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database" | "ca-cert" | "ai-access";
+export type ProtectedChange = "leaves-prod" | "read-only-off" | "name" | "host" | "port" | "user" | "database" | "ca-cert" | "ai-access" | "proxy";
 
 const isProtected = (c: Connection) => c.env === "prod" || opensReadOnly(c);
 const aiRank = (c: Connection) => AI_ACCESS.indexOf(c.aiAccess ?? "off");
@@ -18,7 +18,12 @@ export function protectedChanges(from: Connection, to: Connection): ProtectedCha
   if (from.env === "prod" && to.env !== "prod") out.push("leaves-prod");
   if (opensReadOnly(from) && !opensReadOnly(to)) out.push("read-only-off");
   if (from.env === "prod" || opensReadOnly(from)) {
-    for (const k of ["name", "host", "port", "user", "database"] as const) if (from[k] !== to[k]) out.push(k);
+    // With a proxy, host and port only repeat its instance.
+    const proxy = JSON.stringify(from.proxy ?? null) !== JSON.stringify(to.proxy ?? null);
+    for (const k of ["name", "host", "port", "user", "database"] as const) {
+      if (from[k] !== to[k] && !(proxy && (k === "host" || k === "port"))) out.push(k);
+    }
+    if (proxy) out.push("proxy");
     // A different trusted CA decides who may receive the password (ADR-0029).
     if ((from.caCert ?? null) !== (to.caCert ?? null)) out.push("ca-cert");
   }
@@ -27,6 +32,14 @@ export function protectedChanges(from: Connection, to: Connection): ProtectedCha
   if (aiRank(to) > 0 && isProtected(to) && (aiRank(to) > aiRank(from) || !isProtected(from))) out.push("ai-access");
   return out;
 }
+
+const NAME = "[a-z0-9][a-z0-9-]*";
+const INSTANCE: Record<ProxyKind, RegExp> = {
+  alloydb: new RegExp(`^projects/${NAME}/locations/${NAME}/clusters/${NAME}/instances/${NAME}$`),
+  "cloud-sql": new RegExp(`^${NAME}:${NAME}:${NAME}$`),
+};
+/** Whether `instance` has the shape the backend accepts for this proxy (src-tauri/src/proxy.rs). */
+export const isProxyInstance = (kind: ProxyKind, instance: string) => INSTANCE[kind].test(instance);
 
 /** ADR-0004: host names that look like production suggest the `prod` environment. */
 export function suggestedEnv(host: string): Environment | null {

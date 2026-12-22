@@ -248,6 +248,8 @@ pub struct Session {
     /// The bastion this session's connections go through (ADR-0028): each one runs its own
     /// `ssh -W`, which ends with it.
     route: Option<crate::tunnel::SshRoute>,
+    /// The auth proxy this session's connections go through (ADR-0038); it ends with the session.
+    proxy: Option<crate::proxy::Proxy>,
 }
 
 async fn open_client(cfg: &Config, tls: &Tls) -> AppResult<Client> {
@@ -449,10 +451,25 @@ impl Session {
         let route = ssh
             .map(|target| crate::tunnel::SshRoute::new(target, &conn.host, conn.port))
             .transpose()?;
+        // An auth proxy is its own route to the database (ADR-0038): the app starts one for this
+        // session and talks to it over a Unix socket only this user can reach. Which of the two
+        // routes would apply is not guessed.
+        if conn.proxy.is_some() && route.is_some() {
+            return Err(AppError::Invalid(
+                "this connection uses a database proxy, which cannot go through the group's SSH bastion; move it to a group without one".into(),
+            ));
+        }
+        let proxy = match &conn.proxy {
+            Some(setting) => Some(crate::proxy::Proxy::start(setting).await?),
+            None => None,
+        };
         let mut cfg = Config::new();
-        cfg.host(&conn.host)
-            .port(conn.port)
-            .dbname(&conn.database)
+        match &proxy {
+            #[cfg(unix)]
+            Some(p) => cfg.host_path(p.socket_dir()).port(5432),
+            _ => cfg.host(&conn.host).port(conn.port),
+        };
+        cfg.dbname(&conn.database)
             .user(&conn.user)
             .application_name("Quarry")
             .connect_timeout(CONNECT_TIMEOUT);
@@ -462,7 +479,9 @@ impl Session {
 
         // Anything off the database's own machine needs TLS with a verified certificate (ADR-0011),
         // tunnelled or not; `localhost` behind a tunnel is the bastion itself.
-        let tls = if is_loopback(&conn.host) {
+        // The proxy encrypts and verifies the server itself; the socket to it never leaves this
+        // machine.
+        let tls = if proxy.is_some() || is_loopback(&conn.host) {
             Tls::None
         } else {
             cfg.ssl_mode(SslMode::Require);
@@ -470,7 +489,21 @@ impl Session {
                 conn.ca_cert.as_deref(),
             )?))
         };
-        let mut client = open_via(&cfg, &tls, route.as_ref(), &conn.host).await?;
+        let mut client = match open_via(&cfg, &tls, route.as_ref(), &conn.host).await {
+            Ok(client) => client,
+            // The proxy accepts the socket and then fails to reach or sign in to the instance: what
+            // it printed says why. A refusal by the database itself is reported as it is.
+            Err(AppError::Db {
+                message,
+                sqlstate: None,
+                ..
+            }) if proxy.is_some() => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let said = proxy.as_ref().and_then(|p| p.describe());
+                return Err(AppError::Proxy(said.unwrap_or(message)));
+            }
+            Err(e) => return Err(e),
+        };
         let mut meta_config = cfg.clone();
         meta_config.application_name("Quarry (schema)");
 
@@ -500,6 +533,7 @@ impl Session {
             unlock: std::sync::Mutex::new(None),
             unlock_seq: AtomicU64::new(0),
             route,
+            proxy,
         })
     }
 
@@ -508,7 +542,7 @@ impl Session {
             connection_id: connection_id.to_string(),
             mode: self.mode,
             server_version: self.server_version.clone(),
-            encrypted: matches!(self.tls, Tls::Native(_)),
+            encrypted: matches!(self.tls, Tls::Native(_)) || self.proxy.is_some(),
             warnings: self.warnings.clone(),
             unlocked_until: self
                 .unlocked_until()

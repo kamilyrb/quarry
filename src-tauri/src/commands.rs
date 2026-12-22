@@ -995,6 +995,7 @@ mod tests {
             read_only: false,
             ca_cert: None,
             ai_access: Default::default(),
+            proxy: None,
         };
         (store, dir, prod)
     }

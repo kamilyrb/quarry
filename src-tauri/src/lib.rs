@@ -9,6 +9,7 @@ mod error;
 mod files;
 mod history;
 pub mod mcp;
+mod proxy;
 mod redact;
 mod secrets;
 mod tunnel;

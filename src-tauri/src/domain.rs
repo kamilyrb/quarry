@@ -62,6 +62,10 @@ pub struct Connection {
     /// What the MCP server may do with this connection (ADR-0034). Only the app changes it.
     #[serde(default)]
     pub ai_access: AiAccess,
+    /// The auth proxy the app starts to reach the database (ADR-0038); `host` and `port` are then
+    /// not used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<crate::proxy::ProxySetting>,
 }
 
 /// Keychain account of the random key the app seals grants with (ADR-0034).
@@ -88,6 +92,10 @@ pub struct AiGrant {
     pub ca_cert: Option<String>,
     /// The group's bastion the connection goes through.
     pub ssh: Option<String>,
+    /// The proxy the connection goes through (ADR-0038). Left out when there is none, so grants
+    /// sealed before it existed still match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<crate::proxy::ProxySetting>,
 }
 
 impl AiGrant {
@@ -186,6 +194,7 @@ impl Connection {
             && self.port == other.port
             && self.user == other.user
             && self.database == other.database
+            && self.proxy == other.proxy
     }
 
     /// A new protected connection that already gives AI access needs its name typed, like raising it later.
@@ -220,6 +229,7 @@ impl Connection {
             user,
             ca_cert,
             ai_access,
+            proxy,
         } = self;
         AiGrant {
             level: *ai_access,
@@ -231,6 +241,7 @@ impl Connection {
             database: database.clone(),
             ca_cert: ca_cert.clone(),
             ssh: ssh.map(str::to_string),
+            proxy: proxy.clone(),
         }
     }
 
@@ -275,6 +286,7 @@ mod tests {
             read_only,
             ca_cert: None,
             ai_access: AiAccess::Off,
+            proxy: None,
         }
     }
 
@@ -384,6 +396,51 @@ mod tests {
             ..dev.clone()
         };
         assert!(!dev.needs_confirmation_to_change_to(&dev_pinned));
+    }
+
+    #[test]
+    fn a_proxy_is_part_of_where_a_connection_goes() {
+        use crate::proxy::{ProxyKind, ProxyNetwork, ProxySetting};
+        let proxy = |instance: &str| {
+            Some(ProxySetting {
+                kind: ProxyKind::CloudSql,
+                instance: instance.into(),
+                network: ProxyNetwork::Public,
+            })
+        };
+        let prod = conn(Environment::Prod, false);
+        let proxied = Connection {
+            proxy: proxy("p:r:prod"),
+            ..prod.clone()
+        };
+        let moved = Connection {
+            proxy: proxy("p:r:elsewhere"),
+            ..prod.clone()
+        };
+        // Adding, removing or repointing it on a protected connection needs the name typed.
+        assert!(prod.needs_confirmation_to_change_to(&proxied));
+        assert!(proxied.needs_confirmation_to_change_to(&prod));
+        assert!(proxied.needs_confirmation_to_change_to(&moved));
+        let dev = conn(Environment::Dev, false);
+        assert!(!dev.needs_confirmation_to_change_to(&Connection {
+            proxy: proxy("p:r:dev"),
+            ..dev.clone()
+        }));
+        // An AI grant is for one route: repointing the proxy in the file breaks its seal, and a
+        // grant sealed before proxies existed still matches a connection without one.
+        let seal = |c: &Connection| c.ai_grant(None).seal("key", "c", "pw");
+        assert_ne!(seal(&proxied), seal(&moved));
+        assert_ne!(seal(&proxied), seal(&prod));
+        assert!(
+            !serde_json::to_string(&prod.ai_grant(None))
+                .unwrap()
+                .contains("proxy")
+        );
+        // A workspace file without the field has no proxy, and one is written back as it was read.
+        let json = serde_json::to_value(&proxied).unwrap();
+        assert_eq!(json["proxy"]["kind"], "cloud-sql");
+        assert_eq!(json["proxy"]["network"], "public");
+        assert!(serde_json::to_value(&prod).unwrap().get("proxy").is_none());
     }
 
     #[test]

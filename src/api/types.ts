@@ -47,6 +47,21 @@ export interface Connection {
   caCert?: string | null;
   /** What a model may do with it, through the Ask panel or the MCP server for Claude Code (ADR-0034, ADR-0035); missing means off. */
   aiAccess?: AiAccess;
+  /** The auth proxy Quarry starts to reach the database (ADR-0038). `host` is then the instance and `port` 5432. */
+  proxy?: ProxySetting | null;
+}
+
+export type ProxyKind = "alloydb" | "cloud-sql";
+export type ProxyNetwork = "public" | "private" | "psc";
+/** Each proxy's own default network comes first. */
+export const PROXY_NETWORKS: Record<ProxyKind, ProxyNetwork[]> = { alloydb: ["private", "public", "psc"], "cloud-sql": ["public", "private", "psc"] };
+
+// Mirrors src-tauri/src/proxy.rs.
+export interface ProxySetting {
+  kind: ProxyKind;
+  /** AlloyDB: projects/P/locations/R/clusters/C/instances/I. Cloud SQL: project:region:instance. */
+  instance: string;
+  network: ProxyNetwork;
 }
 
 /** Ordered: each level allows everything the one before it does. */
@@ -487,6 +502,7 @@ export type ApiErrorCode =
   | "audit"
   | "history"
   | "tunnel"
+  | "proxy"
   | "commit_unknown"
   | "not_connected"
   | "read_only_violation"

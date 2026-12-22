@@ -110,12 +110,16 @@ sonra MongoDB. Faz 3 ve sonrası bunun üstüne yazılır.
   (`get_ai_activity`, yalnızca gösterim). MCP server ayrı program olduğu için uygulama onu yalnızca History'den
   görür: `schema` seviyesindeki aramalar görünmez.
 - Geliştirme derlemeleri `QUARRY_SIGN_IDENTITY` verilince imzalanır (ADR-0037), keychain bir kez sorar.
+- **Veritabanı proxy'leri** (ADR-0038): bağlantı ayarında AlloyDB Auth Proxy ya da Cloud SQL Auth Proxy seçilir
+  (instance + ağ). Quarry proxy'yi bağlanırken kendisi başlatır, oturum kapanınca öldürür; yerel port açılmaz
+  (özel dizinde Unix soketi), serbest komut yoktur. Proxy hedefin parçasıdır: korumalı bağlantıda değişmesi onay
+  ister, AI mührü onu içerir. Unix'e özel; IAM ile giriş yok. Gerçek Google proxy'siyle henüz denenmedi.
 - **Editörde şema tamamlama:** yazarken tablo, view, şema, fonksiyon ve sorgudaki tabloların kolonları (alias ile de)
   açılır listede. Konsoldaki ilk tamamlama, Explorer'da bağlantıyı açmak gibi, bağlanıp şemayı yükler (aynı
   read-only kurallarıyla); yüklenemeyen şema yalnızca Ctrl-Space ile yeniden denenir. Ask cevaplarındaki SQL
   kutuları editörün renkleriyle boyanır. Hayalet metin Faz 3'te bekliyor.
 - Testler: **150 Rust** (bir kısmı gerçek PostgreSQL ister, yoksa atlanır) + **100 frontend**. Tüm ADR'ler kabul edildi
-  (0001–0037). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
+  (0001–0038). Native uygulama gerçek PostgreSQL ile uçtan uca denendi (bağlantı, keychain, konsol, şema ağacı).
 
 **Sıradaki (önerilen sıra):**
 0. **Faz M, adım 2: MySQL / MariaDB** (kendi ADR'ı). İlk iş: motor bağımsız güvenlik mantığını (mod kararı, unlock

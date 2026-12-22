@@ -2,11 +2,12 @@
 // is always read-only, prod-looking hosts suggest prod) and ADR-0011 (protected changes need the
 // connection's name typed; remote hosts need TLS).
 import { useRef, useState } from "react";
-import { AI_ACCESS, api, ENVIRONMENTS, type AiAccess, type ApiError, type Connection, type Environment, type SessionInfo } from "../../api";
+import { AI_ACCESS, api, ENVIRONMENTS, PROXY_NETWORKS, type AiAccess, type ApiError, type Connection, type Environment, type ProxyKind, type ProxyNetwork, type SessionInfo } from "../../api";
 import { Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { t, type MessageKey } from "../../i18n";
-import { creationNeedsConfirmation, groupTree, opensReadOnly, protectedChanges, suggestedEnv, type ProtectedChange } from "../../safety/connection";
+import { creationNeedsConfirmation, groupTree, isProxyInstance, opensReadOnly, protectedChanges, suggestedEnv, type ProtectedChange } from "../../safety/connection";
+import { inheritedSsh } from "../../safety/environment";
 import { envColor } from "../../safety/environment";
 import { useApp } from "../../state/store";
 import { DeleteConnection } from "./DeleteConnection";
@@ -30,7 +31,16 @@ interface Draft {
   readOnly: boolean;
   caCert: string;
   aiAccess: AiAccess;
+  /** How the database is reached: directly (host and port), or through a proxy Quarry starts (ADR-0038). */
+  route: "direct" | ProxyKind;
+  instance: string;
+  network: ProxyNetwork;
 }
+
+const INSTANCE_EXAMPLE: Record<ProxyKind, string> = {
+  alloydb: "projects/my-project/locations/europe-west4/clusters/main/instances/primary",
+  "cloud-sql": "my-project:europe-west4:main",
+};
 
 type TestState = { kind: "idle" } | { kind: "running" } | { kind: "ok"; info: SessionInfo } | { kind: "error"; message: string };
 
@@ -38,8 +48,12 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   const { workspace, setWorkspace, closeDialog, showSnack, revealGroup, selectConnection } = useApp();
   const existing = id ? workspace.connections.find((c) => c.id === id) ?? null : null;
   const [draft, setDraft] = useState<Draft>(() => existing
-    ? { ...existing, port: String(existing.port), caCert: existing.caCert ?? "", aiAccess: existing.aiAccess ?? "off" }
-    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false, caCert: "", aiAccess: "off" });
+    ? { ...existing, port: String(existing.port), caCert: existing.caCert ?? "", aiAccess: existing.aiAccess ?? "off",
+      route: existing.proxy?.kind ?? "direct", instance: existing.proxy?.instance ?? "", network: existing.proxy?.network ?? "public",
+      // A proxied connection's host only repeats its instance.
+      ...(existing.proxy ? { host: "", port: "5432" } : {}) }
+    : { name: "", group: group ?? workspace.groups[0]?.id ?? "", env: null, host: "", port: "5432", database: "", user: "", readOnly: false, caCert: "", aiAccess: "off",
+      route: "direct", instance: "", network: "public" });
   // Uncontrolled, so the password never appears as a DOM attribute; read through the ref.
   const passwordRef = useRef<HTMLInputElement>(null);
   const password = () => passwordRef.current?.value || null;
@@ -58,15 +72,17 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     setDraft((d) => ({ ...d, [k]: v }));
     setTest({ kind: "idle" }); // a test result only describes the settings it ran with
   };
-  const onHost = (host: string) => {
-    const env = suggestedEnv(host);
-    set("host", host);
-    // Suggest once, when the host starts to look like prod, so a deliberate choice is not overridden.
-    if (env && !suggestedEnv(draft.host) && draft.env !== env) {
+  // Suggest once, when the address starts to look like prod, so a deliberate choice is not overridden.
+  const onAddress = (key: "host" | "instance") => (value: string) => {
+    const env = suggestedEnv(value);
+    set(key, value);
+    if (env && !suggestedEnv(draft[key]) && draft.env !== env) {
       set("env", env);
       setSuggested(true);
     }
   };
+  const onHost = onAddress("host");
+  const onInstance = onAddress("instance");
 
   const pickEnv = (env: Environment) => {
     // Leaving prod keeps the connection read-only by default; turning that off is a separate choice.
@@ -79,8 +95,14 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
   const missing: MessageKey[] = [];
   if (!draft.name.trim()) missing.push("conn.name");
   if (!draft.group) missing.push("conn.group");
-  if (!draft.host.trim()) missing.push("conn.host");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) missing.push("conn.port");
+  const proxied = draft.route !== "direct";
+  const instance = draft.instance.trim();
+  if (proxied) {
+    if (!isProxyInstance(draft.route as ProxyKind, instance)) missing.push("conn.proxy.instance");
+  } else {
+    if (!draft.host.trim()) missing.push("conn.host");
+    if (!Number.isInteger(port) || port < 1 || port > 65535) missing.push("conn.port");
+  }
   if (!draft.database.trim()) missing.push("conn.database");
   if (!draft.user.trim()) missing.push("conn.user");
   if (!draft.env) missing.push("conn.env");
@@ -92,8 +114,11 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
     // Fixed once created (ADR-0032); new connections are PostgreSQL until another engine exists.
     engine: existing?.engine ?? "postgres",
     env: draft.env!,
-    host: draft.host.trim(),
-    port,
+    // With a proxy the instance is the address: every place that names the host (confirmations,
+    // the audit log) then says where the connection really goes. The backend checks they agree.
+    host: proxied ? instance : draft.host.trim(),
+    port: proxied ? 5432 : port,
+    proxy: proxied ? { kind: draft.route as ProxyKind, instance, network: draft.network } : null,
     database: draft.database.trim(),
     user: draft.user.trim(),
     // Prod is always read-only; the stored flag only matters for other environments.
@@ -207,10 +232,34 @@ export function ConnectionDialog({ id, group }: { id: string | null; group: stri
             </select>
           </div>
         </div>
-        <div className="grid2">
-          <Field id="c-host" label="conn.host" value={draft.host} onChange={onHost} placeholder="db.example.com" />
-          <Field id="c-port" label="conn.port" value={draft.port} onChange={(v) => set("port", v.replace(/\D/g, ""))} inputMode="numeric" />
+        <div className="tf"><label htmlFor="c-route">{t("conn.route")}</label>
+          <select id="c-route" value={draft.route} onChange={(e) => {
+            const route = e.target.value as Draft["route"];
+            setDraft((d) => ({ ...d, route, network: route === "direct" ? d.network : PROXY_NETWORKS[route][0] }));
+            setTest({ kind: "idle" });
+          }}>
+            {(["direct", "alloydb", "cloud-sql"] as const).map((r) => <option key={r} value={r}>{t(`conn.route.${r}` as MessageKey)}</option>)}
+          </select>
         </div>
+        {proxied ? (
+          <>
+            <div className="grid2">
+              <Field id="c-instance" label="conn.proxy.instance" value={draft.instance} onChange={onInstance} placeholder={INSTANCE_EXAMPLE[draft.route as ProxyKind]} />
+              <div className="tf"><label htmlFor="c-network">{t("conn.proxy.network")}</label>
+                <select id="c-network" value={draft.network} onChange={(e) => set("network", e.target.value as ProxyNetwork)}>
+                  {PROXY_NETWORKS[draft.route as ProxyKind].map((n) => <option key={n} value={n}>{t(`conn.proxy.network.${n}` as MessageKey)}</option>)}
+                </select>
+              </div>
+            </div>
+            <small className="muted">{t("conn.proxy.help")}</small>
+            {inheritedSsh(workspace.groups, draft.group) && <div className="note-box"><Icon name="warning" /><div>{t("conn.proxy.ssh")}</div></div>}
+          </>
+        ) : (
+          <div className="grid2">
+            <Field id="c-host" label="conn.host" value={draft.host} onChange={onHost} placeholder="db.example.com" />
+            <Field id="c-port" label="conn.port" value={draft.port} onChange={(v) => set("port", v.replace(/\D/g, ""))} inputMode="numeric" />
+          </div>
+        )}
         <div className="grid2">
           <Field id="c-db" label="conn.database" value={draft.database} onChange={(v) => set("database", v)} placeholder="app" />
           <Field id="c-user" label="conn.user" value={draft.user} onChange={(v) => set("user", v)} />

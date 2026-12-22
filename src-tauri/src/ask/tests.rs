@@ -76,6 +76,7 @@ fn conn(id: &str, env: Environment, ai_access: AiAccess) -> Connection {
         read_only: false,
         ca_cert: None,
         ai_access,
+        proxy: None,
     }
 }
 

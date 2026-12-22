@@ -28,6 +28,7 @@ pub(crate) fn target() -> Option<(Connection, String)> {
         read_only: false,
         ca_cert: None,
         ai_access: Default::default(),
+        proxy: None,
     };
     Some((conn, password.into()))
 }
@@ -2298,4 +2299,130 @@ mod unlock {
             "an expired unlock is left for the timer"
         );
     }
+}
+
+/// The auth proxy end to end (ADR-0038), with a stand-in that relays its Unix socket to the test
+/// database: the session, its metadata connection and a cancel request all go through the socket,
+/// and nothing of the proxy outlives the session.
+#[cfg(unix)]
+#[tokio::test]
+async fn connects_through_a_proxy_the_app_starts_and_stops() {
+    use crate::proxy::{PROXY_PROGRAM, PROXY_TESTS, ProxyKind, ProxyNetwork, ProxySetting};
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some((direct, password)) = target() else {
+        return;
+    };
+    let _one = PROXY_TESTS.lock().await;
+    let dir = std::env::temp_dir().join(format!("quarry-proxy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("alloydb-auth-proxy");
+    std::fs::write(
+        &fake,
+        format!(
+            r#"#!/usr/bin/env python3
+import os, socket, sys, threading
+args = sys.argv[1:]
+instance, _, sock_dir = args[0].partition("?unix-socket-path=")
+if instance != "projects/p/locations/r/clusters/c/instances/i" or args[1:] != ["--public-ip"]:
+    print("unexpected arguments", args, file=sys.stderr); sys.exit(2)
+if os.stat(sock_dir).st_mode & 0o077:
+    print("the socket directory is open to others", file=sys.stderr); sys.exit(2)
+with open(os.path.join(os.path.dirname(sys.argv[0]), "socket-dir"), "w") as f:
+    f.write(sock_dir)
+srv = socket.socket(socket.AF_UNIX)
+srv.bind(os.path.join(sock_dir, ".s.PGSQL.5432"))
+srv.listen(8)
+def pipe(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    for s in (a, b):
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+while True:
+    client, _ = srv.accept()
+    upstream = socket.create_connection(("{}", {}))
+    threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+    threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
+"#,
+            direct.host, direct.port
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    *PROXY_PROGRAM.lock().unwrap() = Some(fake);
+
+    // Host and port are not used with a proxy: nothing listens on these.
+    let conn = Connection {
+        host: "unused.invalid".into(),
+        port: 9,
+        env: Environment::Prod,
+        proxy: Some(ProxySetting {
+            kind: ProxyKind::Alloydb,
+            instance: "projects/p/locations/r/clusters/c/instances/i".into(),
+            network: ProxyNetwork::Public,
+        }),
+        ..direct
+    };
+    let s = Session::connect_via(&conn, Some(&password), None)
+        .await
+        .unwrap();
+    assert!(s.info("c").encrypted, "the proxy encrypts to the server");
+    assert_eq!(s.info("c").mode, Mode::ReadOnly);
+    assert_eq!(scalar(&s, "SELECT 1").await, json!(1));
+    assert!(!s.schema_tree().await.unwrap().schemas.is_empty());
+    let sleeping = {
+        let s = &s;
+        async move { s.execute("SELECT pg_sleep(30)").await }
+    };
+    let cancelling = async {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        s.cancel().await
+    };
+    let (slept, cancelled) = tokio::join!(sleeping, cancelling);
+    cancelled.unwrap();
+    assert_eq!(
+        sqlstate(slept.unwrap_err()),
+        "57014",
+        "cancelled through the proxy"
+    );
+
+    // A proxy and the group's bastion are two routes: neither is picked silently.
+    let err = Session::connect_via(&conn, Some(&password), Some("kamil@bastion"))
+        .await
+        .err()
+        .unwrap();
+    assert!(matches!(err, AppError::Invalid(_)), "{err}");
+
+    *PROXY_PROGRAM.lock().unwrap() = None;
+    let socket_dir =
+        std::path::PathBuf::from(std::fs::read_to_string(dir.join("socket-dir")).unwrap());
+    let running = || {
+        std::process::Command::new("pgrep")
+            .args(["-f", &dir.join("alloydb-auth-proxy").display().to_string()])
+            .output()
+            .map(|o| !o.stdout.is_empty())
+            .unwrap_or(false)
+    };
+    assert!(
+        running() && socket_dir.exists(),
+        "the session's proxy is up"
+    );
+    drop(s);
+    let mut gone = false;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        if !running() {
+            gone = true;
+            break;
+        }
+    }
+    assert!(gone, "the proxy outlived the session");
+    assert!(!socket_dir.exists(), "its socket directory is removed");
+    std::fs::remove_dir_all(dir).ok();
 }

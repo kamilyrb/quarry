@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Connection, Group } from "../api/types";
-import { allowedParents, creationNeedsConfirmation, groupTree, protectedChanges, suggestedEnv } from "./connection";
+import { allowedParents, creationNeedsConfirmation, groupTree, isProxyInstance, protectedChanges, suggestedEnv } from "./connection";
 
 const base: Connection = { id: "c", name: "main", group: "g", env: "prod", host: "db", port: 5432, database: "app", user: "u", readOnly: false };
 
@@ -12,6 +12,28 @@ describe("protected connection changes", () => {
   });
   it("identity changes on protected connections need confirmation", () => {
     expect(protectedChanges(base, { ...base, name: "x", host: "other" })).toEqual(["name", "host"]);
+  });
+  it("a proxy is part of where a protected connection goes", () => {
+    const proxy = (instance: string) => ({ kind: "cloud-sql" as const, instance, network: "public" as const });
+    const proxied = { ...base, host: "p:r:prod", proxy: proxy("p:r:prod") };
+    // Host and port only repeat the instance, so one line says it.
+    expect(protectedChanges(base, proxied)).toEqual(["proxy"]);
+    expect(protectedChanges(proxied, base)).toEqual(["proxy"]);
+    expect(protectedChanges(proxied, { ...proxied, host: "p:r:other", proxy: proxy("p:r:other") })).toEqual(["proxy"]);
+    expect(protectedChanges(proxied, { ...proxied, proxy: { ...proxied.proxy, network: "private" } })).toEqual(["proxy"]);
+    expect(protectedChanges(proxied, { ...proxied })).toEqual([]);
+    const dev = { ...base, env: "dev" as const };
+    expect(protectedChanges(dev, { ...dev, host: "p:r:dev", proxy: proxy("p:r:dev") })).toEqual([]);
+  });
+  it("accepts only the documented instance names", () => {
+    expect(isProxyInstance("alloydb", "projects/my-project/locations/europe-west4/clusters/prod-1/instances/main")).toBe(true);
+    expect(isProxyInstance("cloud-sql", "my-project:europe-west4:dev")).toBe(true);
+    for (const bad of ["", "my-project:europe-west4:dev", "projects/p/locations/r/clusters/c/instances/i?port=1", "projects/p/locations/r/clusters/c/instances/-i", "projects/P/locations/r/clusters/c/instances/i"]) {
+      expect(isProxyInstance("alloydb", bad), bad).toBe(false);
+    }
+    for (const bad of ["", "p:r", "p:r:i:x", "p:r:i --private-ip", "-p:r:i", "projects/p/locations/r/clusters/c/instances/i"]) {
+      expect(isProxyInstance("cloud-sql", bad), bad).toBe(false);
+    }
   });
   it("unprotected connections and safety increases save freely", () => {
     const dev = { ...base, env: "dev" as const };

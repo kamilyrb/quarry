@@ -19,6 +19,9 @@ pub enum AppError {
     /// The SSH tunnel through the group's bastion could not be opened or broke (ADR-0028).
     #[error("SSH tunnel: {0}")]
     Tunnel(String),
+    /// The database auth proxy the app starts for a connection did not start or broke (ADR-0038).
+    #[error("database proxy: {0}")]
+    Proxy(String),
     /// The local query history could not be read or written (ADR-0018).
     #[error("query history unavailable: {0}")]
     History(String),
@@ -64,6 +67,7 @@ impl AppError {
             AppError::Audit(_) => "audit",
             AppError::History(_) => "history",
             AppError::Tunnel(_) => "tunnel",
+            AppError::Proxy(_) => "proxy",
             AppError::CommitUnknown(_) => "commit_unknown",
             AppError::NotConnected => "not_connected",
             AppError::ReadOnly(_) => "read_only_violation",

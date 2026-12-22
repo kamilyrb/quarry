@@ -253,6 +253,17 @@ fn validate(ws: &Workspace) -> AppResult<()> {
                 c.name
             )));
         }
+        if let Some(proxy) = &c.proxy {
+            proxy.validate()?;
+            // `host` is what confirmations and the audit log show: it must not name another place
+            // than the one the proxy really connects to (ADR-0038).
+            if c.host != proxy.instance || c.port != 5432 {
+                return Err(AppError::Invalid(format!(
+                    "connection '{}' uses a proxy, so its host must be the proxy's instance and its port 5432",
+                    c.id
+                )));
+            }
+        }
         if !has_group(&c.group) {
             return Err(AppError::Invalid(format!(
                 "connection '{}' has unknown group '{}'",
@@ -292,6 +303,7 @@ mod tests {
             read_only: false,
             ca_cert: None,
             ai_access: Default::default(),
+            proxy: None,
         }
     }
 
@@ -342,6 +354,38 @@ mod tests {
                 .unwrap()
                 .contains(r#""engine": "postgres""#)
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_proxied_connection_names_its_instance_and_nothing_else() {
+        use crate::proxy::{ProxyKind, ProxyNetwork, ProxySetting};
+        let (store, dir) = temp_store();
+        store.upsert_group(group("g", None)).unwrap();
+        let proxied = |host: &str, port: u16, instance: &str| Connection {
+            host: host.into(),
+            port,
+            proxy: Some(ProxySetting {
+                kind: ProxyKind::CloudSql,
+                instance: instance.into(),
+                network: ProxyNetwork::Public,
+            }),
+            ..conn("dev", "g")
+        };
+        store
+            .upsert_connection(proxied("p:r:dev", 5432, "p:r:dev"))
+            .unwrap();
+        // The host shown in confirmations and the audit log cannot name another place.
+        for bad in [
+            proxied("db.internal", 5432, "p:r:dev"),
+            proxied("p:r:dev", 6432, "p:r:dev"),
+            proxied("p:r:i --port=1", 5432, "p:r:i --port=1"),
+        ] {
+            assert!(matches!(
+                store.upsert_connection(bad),
+                Err(AppError::Invalid(_))
+            ));
+        }
         let _ = fs::remove_dir_all(dir);
     }
 

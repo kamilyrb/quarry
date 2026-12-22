@@ -41,3 +41,4 @@ Yeni ADR için `0000-template.md` kopyalanır, sıradaki numara verilir ve bu ta
 | 0035 | [Uygulama içi Ask paneli ve model sağlayıcı soyutlaması](0035-ask-paneli-ve-saglayici-soyutlamasi.md) | Kabul edildi  | 2026-12-15 |
 | 0036 | [Ask panelinin varsayılan modeli makinedeki Claude Code](0036-ask-panelinde-claude-code.md) | Kabul edildi  | 2026-12-15 |
 | 0037 | [macOS'ta geliştirme derlemeleri imzalanır](0037-gelistirme-derlemelerini-imzalamak.md)          | Kabul edildi  | 2026-12-21 |
+| 0038 | [Bağlantının veritabanı proxy'sini uygulama başlatır](0038-uygulamanin-baslattigi-veritabani-proxyleri.md) | Kabul edildi  | 2026-12-22 |
