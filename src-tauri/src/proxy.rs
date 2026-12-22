@@ -5,6 +5,10 @@
 //! listening on a Unix socket in a directory only this user can enter, and the proxy is killed
 //! when the session goes away. The command line is built here from a known program and a checked
 //! instance name: the workspace file never supplies a command.
+//!
+//! A proxy does not notice that its parent is gone, so it runs under a small watchdog that holds a
+//! pipe from the app: when the pipe closes (the session is dropped, or the app or the MCP server
+//! ends in any way, a crash included) the watchdog kills the proxy.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,13 +17,22 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStdin, Command};
 
 use crate::error::{AppError, AppResult};
 
 const OUTPUT_KEEP: usize = 4096;
 const MESSAGE_MAX: usize = 300;
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// Runs "$@" (the proxy) and kills it when stdin, the pipe from the app, closes. The shell exits
+/// with the proxy, so a proxy that stops by itself is seen at once. The words after the script are
+/// passed as arguments, never parsed by the shell.
+const WATCHDOG: &str = r#"exec 3<&0
+"$@" 3<&- &
+p=$!
+(cat <&3 >/dev/null 2>&1; kill "$p" 2>/dev/null) >/dev/null 2>&1 &
+exec 3<&-
+wait "$p""#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -157,10 +170,12 @@ fn find_program(name: &str) -> AppResult<PathBuf> {
         })
 }
 
-/// One running proxy. Dropping it kills the process and removes its socket directory.
+/// One running proxy. Dropping it ends the process and removes its socket directory.
 pub struct Proxy {
     dir: PathBuf,
     child: Child,
+    /// The watchdog's pipe: closing it (on drop, or when this process ends) kills the proxy.
+    alive: Option<ChildStdin>,
     output: Arc<Mutex<String>>,
 }
 
@@ -229,13 +244,14 @@ impl Proxy {
         let dir = std::env::temp_dir().join(format!("quarry-{}", &name[..12]));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
 
-        let mut command = Command::new(&program);
+        let mut command = Command::new("/bin/sh");
         command
+            .args(["-c", WATCHDOG, "quarry-proxy"])
+            .arg(&program)
             .args(setting.args(&dir))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
         // Both proxies read their flags from the environment too (more instances, other ports, a
         // config file): only what is built above applies.
         for (key, _) in std::env::vars_os() {
@@ -255,7 +271,13 @@ impl Proxy {
         if let Some(err) = child.stderr.take() {
             keep_output(err, output.clone());
         }
-        let mut proxy = Proxy { dir, child, output };
+        let alive = child.stdin.take();
+        let mut proxy = Proxy {
+            dir,
+            child,
+            alive,
+            output,
+        };
 
         let socket = proxy.dir.join(".s.PGSQL.5432");
         let started = tokio::time::Instant::now();
@@ -281,7 +303,9 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        // Closing the pipe makes the watchdog kill the proxy; killing the watchdog itself would
+        // leave the proxy running.
+        self.alive.take();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

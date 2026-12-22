@@ -460,7 +460,17 @@ impl Session {
             ));
         }
         let proxy = match &conn.proxy {
-            Some(setting) => Some(crate::proxy::Proxy::start(setting).await?),
+            Some(setting) => {
+                // Checked here and not only on save: the workspace file can be edited outside the
+                // app, and `host` is what confirmations and the audit log show. A connection that
+                // names one place and would go to another is not opened (db-safety-reviewer).
+                if conn.host != setting.instance || conn.port != 5432 {
+                    return Err(AppError::Invalid(
+                        "this connection's host does not match its proxy instance; open its settings and save it again".into(),
+                    ));
+                }
+                Some(crate::proxy::Proxy::start(setting).await?)
+            }
             None => None,
         };
         let mut cfg = Config::new();
@@ -499,8 +509,12 @@ impl Session {
                 ..
             }) if proxy.is_some() => {
                 tokio::time::sleep(Duration::from_millis(300)).await;
+                // Both: the proxy's last line is not always about this failure.
                 let said = proxy.as_ref().and_then(|p| p.describe());
-                return Err(AppError::Proxy(said.unwrap_or(message)));
+                return Err(AppError::Proxy(match said {
+                    Some(said) => format!("{message} ({said})"),
+                    None => message,
+                }));
             }
             Err(e) => return Err(e),
         };

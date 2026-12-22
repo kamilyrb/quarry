@@ -29,11 +29,15 @@ SSH tünelinde (ADR-0028) aynı sorunu yerel port açmadan çözmüştük.
 3. **Yerel port açılmaz.** Her oturum kendi proxy'sini başlatır; proxy, yalnızca bu kullanıcının girebildiği
    (0700), adı tahmin edilemeyen geçici bir dizindeki Unix soketini dinler (`?unix-socket-path=`). Oturum ve
    onun metadata bağlantısı ile iptal isteği bu soketten geçer. Oturum kapanınca proxy öldürülür ve dizin silinir.
+   Proxy ebeveyninin gittiğini fark etmediği için küçük bir bekçinin (`/bin/sh`, sabit betik) altında çalışır:
+   bekçi uygulamadan gelen bir boruyu tutar; boru kapanınca (oturum kapanır, uygulama ya da MCP server herhangi
+   bir şekilde biter, çökme dahil) proxy'yi öldürür.
 4. **TLS'i proxy yapar.** Soket makineden çıkmadığı için oturum ona şifresiz bağlanır; sunucuya giden bağlantıyı
    proxy şifreler ve doğrular. Oturum arayüzde şifreli olarak gösterilir. `caCert` bu yolda kullanılmaz.
-5. **Adres tektir.** Proxy'li bağlantıda `host` instance adının kendisi, `port` 5432 olmak zorundadır (kaydederken
-   ve dosya okunurken denetlenir). Böylece onay pencereleri, History ve audit kaydı bağlantının gerçekten gittiği
-   yeri gösterir; dosyada "host şunu söylüyor, proxy başka yere gidiyor" durumu oluşamaz.
+5. **Adres tektir.** Proxy'li bağlantıda `host` instance adının kendisi, `port` 5432 olmak zorundadır. Bu hem
+   kaydederken hem her bağlanışta denetlenir: dosya uygulama dışında düzenlenip "host şunu söylüyor, proxy başka
+   yere gidiyor" hale getirilirse bağlantı açılmaz. Böylece onay pencereleri, History ve audit kaydı bağlantının
+   gerçekten gittiği yeri gösterir.
 6. **Proxy hedefin parçasıdır.** Korumalı bağlantıda proxy'yi eklemek, kaldırmak ya da değiştirmek isim yazarak
    onay ister ve kayıtlı parolayı düşürür (ADR-0011 ile aynı kural). AI erişim mührü (ADR-0034) proxy'yi içerir:
    dosyada instance değiştirilirse mühür tutmaz. Proxy'siz bağlantıların eski mühürleri geçerli kalır.
@@ -65,11 +69,24 @@ SSH tünelinde (ADR-0028) aynı sorunu yerel port açmadan çözmüştük.
   - Unix'e özel. Windows'ta "henüz desteklenmiyor" hatası verir (Ask panelinin Claude Code yolu gibi).
   - Soket aynı kullanıcının diğer programlarına açıktır (dizin adını bulabilirlerse); veritabanı parolası yine
     gerekir. Başka kullanıcılar giremez.
-  - Uygulama çökerse (SIGKILL) proxy alt süreci yetim kalabilir; soketi özel dizinde kalır ve bir sonraki
-    yeniden başlatmada temizlenmez.
+  - Uygulama çökerse proxy bekçi tarafından öldürülür, ama geçici soket dizini silinmeden kalır (boş, 0700).
   - Program bilinen kurulum dizinlerinde, sonra PATH'te aranır; oraya yazabilen biri sahte bir proxy koyabilir
     (Claude Code ve ssh için de geçerli olan risk).
   - Yalnızca parola ile giriş. Proxy'nin otomatik IAM girişi (`--auto-iam-authn`) yok.
   - Her oturum (konsol, Ask paneli, MCP server) kendi proxy sürecini başlatır.
 - Takip edilmesi gerekenler: IAM ile giriş; başka proxy türleri (her biri bu ADR'deki kurallarla, kendi argüman
   denetimiyle eklenir); Windows desteği (adlandırılmış kanal ya da izinli TCP).
+
+## İnceleme (db-safety-reviewer, 2026-12-22)
+
+Sağlam bulunanlar: argüman enjeksiyonu (her yol `Proxy::start` içindeki denetimden geçer), read-only katmanları,
+parola ve mühür kuralları, TLS, bastion reddi, arayüz kopyasının arka uçla uyumu.
+
+Düzeltilenler:
+- **Yüksek:** `host == instance` yalnızca kaydederken denetleniyordu; dışarıdan düzenlenen dosya `host: dev` gösterip
+  prod instance'ına gidebiliyordu. Artık her bağlanışta denetleniyor.
+- **Orta:** uygulamadan normal çıkışta proxy yetim kalabiliyordu (`Drop` çalışmıyor). Bekçi eklendi.
+- **Düşük:** bağlantı hatasında sürücünün mesajı proxy'nin son satırıyla değiştiriliyordu; artık ikisi birlikte.
+
+Kabul edilen: kullanıcının yazabildiği bir kurulum dizinine (`/opt/homebrew/bin`) konan sahte proxy parolayı
+alabilir; workspace dosyasından tek başına ulaşılamaz.

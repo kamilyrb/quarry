@@ -2357,10 +2357,10 @@ while True:
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     *PROXY_PROGRAM.lock().unwrap() = Some(fake);
 
-    // Host and port are not used with a proxy: nothing listens on these.
+    // With a proxy the host is the instance itself; nothing is ever connected to by that name.
     let conn = Connection {
-        host: "unused.invalid".into(),
-        port: 9,
+        host: "projects/p/locations/r/clusters/c/instances/i".into(),
+        port: 5432,
         env: Environment::Prod,
         proxy: Some(ProxySetting {
             kind: ProxyKind::Alloydb,
@@ -2398,6 +2398,20 @@ while True:
         .err()
         .unwrap();
     assert!(matches!(err, AppError::Invalid(_)), "{err}");
+
+    // A file edited outside the app cannot show one place and go to another.
+    for (host, port) in [("dev-db.internal", 5432), (conn.host.as_str(), 6432)] {
+        let lying = Connection {
+            host: host.into(),
+            port,
+            ..conn.clone()
+        };
+        let err = Session::connect_via(&lying, Some(&password), None)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(err, AppError::Invalid(_)), "{err}");
+    }
 
     *PROXY_PROGRAM.lock().unwrap() = None;
     let socket_dir =
