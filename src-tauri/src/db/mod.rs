@@ -636,6 +636,11 @@ impl Session {
         self.unlock_state().as_ref().is_some_and(|u| u.id == id)
     }
 
+    /// Whether the session gave up its connection (it broke); nothing more runs on it.
+    pub async fn is_lost(&self) -> bool {
+        self.client.lock().await.is_none()
+    }
+
     pub fn connection(&self) -> &Connection {
         &self.conn
     }

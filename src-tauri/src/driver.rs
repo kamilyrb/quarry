@@ -138,6 +138,11 @@ impl Session {
         }
         each!(self, s => Ok(s))
     }
+
+    /// Whether the session gave up its connection; a caller that keeps sessions opens a new one.
+    pub async fn is_lost(&self) -> bool {
+        each!(self, s => s.is_lost().await)
+    }
 }
 
 impl Driver for Session {

@@ -227,13 +227,26 @@ impl Tools {
         sql: &str,
         limit: Option<u32>,
     ) -> AppResult<String> {
-        let session = self.session(connection, AiAccess::Read).await?;
+        let mut session = self.session(connection, AiAccess::Read).await?;
         refuse_server_files(session.connection(), sql)?;
-        let opts = ExecOptions {
+        let opts = || ExecOptions {
             limit: Some(limit.map_or(DEFAULT_LIMIT, |n| n as usize)),
             ..Default::default()
         };
-        let result = session.execute_with(sql, opts).await;
+        let mut result = session.execute_with(sql, opts()).await;
+        // A session kept between calls can die meanwhile (idle timeout, sleep, the proxy's login
+        // ran out). Nothing reopens it, so drop it and run the read once more on a fresh one; a
+        // failure to connect then says why.
+        let lost = match &result {
+            Err(AppError::NotConnected) => true,
+            Err(AppError::Db { sqlstate: None, .. }) => session.is_lost().await,
+            _ => false,
+        };
+        if lost {
+            self.sessions.lock().await.remove(connection);
+            session = self.session(connection, AiAccess::Read).await?;
+            result = session.execute_with(sql, opts()).await;
+        }
         self.history
             .record_quietly(session.connection(), sql, &result);
         let r = result?;
@@ -637,6 +650,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rows["rows"][0][0], json!("2500"));
+
+        // The kept session's connection dies between two calls: the next query still answers.
+        let pid: Value = serde_json::from_str(
+            &mcp.run_query(query("prod", "SELECT pg_backend_pid()"))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let (admin, task) = tokio_postgres::connect(
+            &std::env::var("QUARRY_TEST_PG").unwrap(),
+            tokio_postgres::NoTls,
+        )
+        .await
+        .unwrap();
+        tokio::spawn(task);
+        let kill = format!(
+            "SELECT pg_terminate_backend({})",
+            pid["rows"][0][0].to_string().trim_matches('"')
+        );
+        admin.batch_execute(&kill).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        mcp.run_query(query("prod", "SELECT 1")).await.unwrap();
         let cut: Value = serde_json::from_str(
             &mcp.run_query(Parameters(QueryArgs {
                 limit: Some(3),
